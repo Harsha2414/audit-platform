@@ -10,6 +10,10 @@ Python 3.8+, no installs needed.
 # it only downloads the HTML and JS any visitor's browser downloads)
 python3 vibeaudit.py scan-site https://their-app.com
 
+# Passive scan of many sites: one URL per line, # for comments.
+# Writes reports/<domain>/scan.md + scan.json and reports/summary.md
+python3 vibeaudit.py scan-list sites.txt
+
 # Full repo scan: files + git history (only with the owner's permission)
 python3 vibeaudit.py scan-repo ./their-repo --report findings.md
 

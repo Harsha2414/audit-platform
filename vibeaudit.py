@@ -6,6 +6,8 @@ Commands
   scan-repo <path>   Scan a local repo (files + git history) for secrets and risky patterns.
   scan-site <url>    Passive scan of a live site: JS bundles for exposed keys, security
                      headers, CORS. Only fetches what any browser visitor downloads.
+  scan-list <file>   Run scan-site on every URL in a file (one per line, # for comments).
+                     Writes reports/<domain>/scan.md + scan.json and reports/summary.md.
 
 Options
   --report FILE      Also write a Markdown findings table for the client report.
@@ -362,6 +364,57 @@ def write_report(findings, target, path):
     print(f"Report table written to {path}")
 
 
+def site_dir(url):
+    host = urllib.parse.urlparse(url if "://" in url else "https://" + url).netloc
+    return os.path.join("reports", re.sub(r"[^A-Za-z0-9.\-]", "_", host) or "unknown")
+
+
+def scan_list(path, max_scripts=40):
+    with open(path, encoding="utf-8") as fh:
+        urls = [l.strip() for l in fh if l.strip() and not l.strip().startswith("#")]
+    rows = []
+    for n, url in enumerate(urls, 1):
+        sys.stdout.flush()
+        print(f"\n=== [{n}/{len(urls)}] {url}", file=sys.stderr)
+        try:
+            res = scan_site(url, max_scripts)
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"
+            print(f"  FAILED: {err}", file=sys.stderr)
+            rows.append({"url": url, "error": err})
+            continue
+        print_findings(res, url)
+        d = site_dir(url)
+        os.makedirs(d, exist_ok=True)
+        write_report(res, url, os.path.join(d, "scan.md"))
+        with open(os.path.join(d, "scan.json"), "w", encoding="utf-8") as fh:
+            json.dump(res.sorted(), fh, indent=2)
+        items = res.sorted()
+        counts = {s: sum(1 for f in items if f["severity"] == s) for s in SEV_ORDER}
+        top = next((f"{f['severity']}: {f['title']}" for f in items if f["severity"] != "Info"), "none")
+        rows.append({"url": url, "counts": counts, "top": top})
+
+    ok = sorted((r for r in rows if "counts" in r),
+                key=lambda r: tuple(-r["counts"][s] for s in ("Critical", "High", "Medium", "Low")))
+    failed = [r for r in rows if "error" in r]
+    lines = ["## Scan summary", "", "| URL | Critical | High | Medium | Low | Top finding |",
+             "|---|---|---|---|---|---|"]
+    for r in ok:
+        c = r["counts"]
+        cells = [r["url"], str(c["Critical"]), str(c["High"]), str(c["Medium"]), str(c["Low"]), r["top"]]
+        lines.append("| " + " | ".join(x.replace("|", "\\|") for x in cells) + " |")
+    for r in failed:
+        cells = [r["url"], "-", "-", "-", "-", "FAILED: " + r["error"][:100]]
+        lines.append("| " + " | ".join(x.replace("|", "\\|") for x in cells) + " |")
+    table = "\n".join(lines) + "\n"
+    print("\n" + table)
+    os.makedirs("reports", exist_ok=True)
+    with open(os.path.join("reports", "summary.md"), "w", encoding="utf-8") as fh:
+        fh.write(table)
+    print("Summary written to reports/summary.md")
+    return min((SEV_ORDER[s] for r in ok for s in ("Critical", "High") if r["counts"][s]), default=9)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Security scanner for AI-built web apps.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -373,11 +426,16 @@ def main():
     s.add_argument("--max-scripts", type=int, default=40)
     s.add_argument("--probe-files", action="store_true",
                    help="also request /.env and /.git/config (ONLY with written permission)")
+    l = sub.add_parser("scan-list", help="scan-site every URL in a file (default passive mode only)")
+    l.add_argument("file")
+    l.add_argument("--max-scripts", type=int, default=40)
     for p in (r, s):
         p.add_argument("--report")
         p.add_argument("--json")
     a = ap.parse_args()
 
+    if a.cmd == "scan-list":
+        sys.exit(1 if scan_list(a.file, a.max_scripts) <= 1 else 0)
     if a.cmd == "scan-repo":
         target, res = a.path, scan_repo(a.path, history=not a.no_history)
     else:
