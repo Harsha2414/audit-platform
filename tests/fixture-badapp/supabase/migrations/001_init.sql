@@ -1,0 +1,10 @@
+create table public.profiles (id uuid primary key, email text, is_admin boolean);
+alter table public.profiles enable row level security;
+create policy "anyone can update profiles" on public.profiles for update using (true);
+create table public.orders (id uuid primary key, user_id uuid, total int);
+create table public.posts (id uuid primary key, body text);
+alter table public.posts enable row level security;
+create policy "public read posts" on public.posts for select using (true);
+create table public.messages (id uuid primary key, user_id uuid, body text);
+alter table public.messages enable row level security;
+create policy "logged in can read messages" on public.messages for select to authenticated using (auth.role() = 'authenticated');

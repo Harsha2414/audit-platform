@@ -1,0 +1,185 @@
+rules:
+  # ---------- JavaScript / TypeScript ----------
+  - id: cw-eval-user-input
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Code execution from request data (eval / new Function). Anyone can run code on your server."
+    metadata: {cwe: "CWE-95", fix: "Remove eval/new Function. Parse the input as data (JSON.parse) and whitelist allowed actions."}
+    patterns:
+      - pattern-either:
+          - pattern: 'eval(...)'
+          - pattern: 'new Function(...)'
+          - pattern: 'setTimeout($X, ...)'
+      - pattern-not: 'setTimeout(() => {...}, ...)'
+      - pattern-not: 'setTimeout(function(...) {...}, ...)'
+      - pattern-not: 'eval("...")'
+
+  - id: cw-child-process-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Shell command built from variables. Attackers can inject extra commands."
+    metadata: {cwe: "CWE-78", fix: "Use execFile/spawn with an argument array and validate inputs against an allow-list."}
+    pattern-either:
+      - pattern: 'require(''child_process'').exec(`...${$X}...`, ...)'
+      - pattern: 'exec(`...${$X}...`, ...)'
+      - pattern: 'execSync(`...${$X}...`, ...)'
+      - pattern: 'exec($A + $B, ...)'
+      - pattern: 'execSync($A + $B, ...)'
+
+  - id: cw-sql-string-building
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "SQL query built with string concatenation or template literals (SQL injection)."
+    metadata: {cwe: "CWE-89", fix: "Use parameterized queries ($1 placeholders) or the query builder, never string-built SQL."}
+    pattern-either:
+      - pattern: '$DB.query(`...${$X}...`, ...)'
+      - pattern: '$DB.query($A + $B, ...)'
+      - pattern: '$DB.execute(`...${$X}...`, ...)'
+      - pattern: '$DB.raw(`...${$X}...`, ...)'
+      - pattern: '$DB.$queryRawUnsafe(...)'
+      - pattern: '$DB.$executeRawUnsafe(...)'
+      - pattern: 'sql.unsafe(...)'
+
+  - id: cw-supabase-rpc-filter-injection
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Supabase .or()/.filter() built from user input can bypass intended filters."
+    metadata: {cwe: "CWE-943", fix: "Build filters from validated values only; never pass raw request strings into .or()/.filter()."}
+    pattern-either:
+      - pattern: '$Q.or(`...${$X}...`)'
+      - pattern: '$Q.filter($COL, $OP, `...${$X}...`)'
+
+  - id: cw-dangerous-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "dangerouslySetInnerHTML without sanitizing (stored XSS risk if the HTML comes from users)."
+    metadata: {cwe: "CWE-79", fix: "Sanitize with DOMPurify.sanitize(html) or render as text."}
+    patterns:
+      - pattern: '<$EL dangerouslySetInnerHTML={{__html: $H}} />'
+      - pattern-not: '<$EL dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(...)}} />'
+      - pattern-not: '<$EL dangerouslySetInnerHTML={{__html: "..."}} />'
+
+  - id: cw-ssrf-fetch-user-url
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Server fetches a URL taken from the request (SSRF). Attackers can reach internal services."
+    metadata: {cwe: "CWE-918", fix: "Allow-list hosts, block private IPs, or fetch only known URLs."}
+    pattern-either:
+      - pattern: 'fetch($BODY.url, ...)'
+      - pattern: 'fetch($REQ.query.$X, ...)'
+      - pattern: 'fetch($REQ.body.$X, ...)'
+      - pattern: 'axios.get($REQ.body.$X, ...)'
+      - pattern: 'axios.get($REQ.query.$X, ...)'
+
+  - id: cw-open-redirect
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Redirect target comes from the request (open redirect, used in phishing)."
+    metadata: {cwe: "CWE-601", fix: "Only redirect to relative paths or an allow-list of domains."}
+    pattern-either:
+      - pattern: '$RES.redirect($REQ.query.$X)'
+      - pattern: 'redirect($PARAMS.get(...))'
+      - pattern: 'NextResponse.redirect(new URL($SP.get(...), ...))'
+      - pattern: 'Response.redirect($SP.get(...), ...)'
+
+  - id: cw-service-role-in-client
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Supabase service role key referenced in client-side code. It bypasses all RLS."
+    metadata: {cwe: "CWE-200", fix: "Only use the service role key in server code (API routes, edge functions). Rotate it."}
+    patterns:
+      - pattern-inside: |
+          'use client';
+          ...
+      - pattern-regex: '(SERVICE_ROLE|service_role|serviceRole)'
+
+  - id: cw-jwt-decode-no-verify
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "JWT decoded without verifying the signature. Anyone can forge a token."
+    metadata: {cwe: "CWE-347", fix: "Use jwt.verify(token, secret) / jose jwtVerify, not decode."}
+    pattern-either:
+      - pattern: 'jwt.decode(...)'
+      - pattern: 'jwtDecode(...)'
+
+  - id: cw-weak-hash-password
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "MD5/SHA1 used for hashing. Unsafe for passwords."
+    metadata: {cwe: "CWE-328", fix: "Use bcrypt/argon2 for passwords (or let your auth provider handle them)."}
+    pattern-either:
+      - pattern: 'crypto.createHash("md5")'
+      - pattern: 'crypto.createHash("sha1")'
+      - pattern: '$C.createHash("md5")'
+      - pattern: '$C.createHash("sha1")'
+
+  - id: cw-insecure-random-token
+    languages: [javascript, typescript]
+    severity: INFO
+    message: "Math.random() used near token/secret/code generation. It is predictable."
+    metadata: {cwe: "CWE-338", fix: "Use crypto.randomUUID() or crypto.getRandomValues()."}
+    patterns:
+      - pattern: 'Math.random()'
+      - pattern-inside: |
+          $F = ...;
+      - metavariable-regex:
+          metavariable: $F
+          regex: (?i).*(token|secret|code|otp|reset|invite|key).*
+
+  - id: cw-cors-credentials-any-origin
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "CORS reflects any origin with credentials. Other sites can make logged-in requests."
+    metadata: {cwe: "CWE-942", fix: "Set origin to an explicit list of your domains."}
+    pattern-either:
+      - pattern: 'cors({origin: true, credentials: true})'
+      - pattern: 'cors({credentials: true, origin: true})'
+      - pattern: 'cors({origin: "*", credentials: true})'
+
+  # ---------- Python ----------
+  - id: cw-py-sql-fstring
+    languages: [python]
+    severity: ERROR
+    message: "SQL built with f-string / format / concatenation (SQL injection)."
+    metadata: {cwe: "CWE-89", fix: "Use parameterized queries: cursor.execute(sql, (value,))."}
+    pattern-either:
+      - pattern: '$C.execute(f"...")'
+      - pattern: '$C.execute("..." % ...)'
+      - pattern: '$C.execute("...".format(...))'
+      - pattern: '$C.execute("..." + $X)'
+
+  - id: cw-py-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "subprocess with shell=True. Command injection if any part is user-controlled."
+    metadata: {cwe: "CWE-78", fix: "Pass an argument list and shell=False."}
+    pattern: 'subprocess.$F(..., shell=True, ...)'
+
+  - id: cw-py-unsafe-deserialize
+    languages: [python]
+    severity: ERROR
+    message: "Unsafe deserialization (pickle / yaml.load). Can lead to remote code execution."
+    metadata: {cwe: "CWE-502", fix: "Use json, or yaml.safe_load."}
+    pattern-either:
+      - pattern: 'pickle.loads(...)'
+      - pattern: 'pickle.load(...)'
+      - pattern: 'yaml.load($X)'
+      - pattern: 'yaml.load($X, Loader=yaml.Loader)'
+
+  - id: cw-py-eval
+    languages: [python]
+    severity: ERROR
+    message: "eval/exec on dynamic input. Anyone can run code on your server."
+    metadata: {cwe: "CWE-95", fix: "Remove eval/exec; use ast.literal_eval or explicit parsing."}
+    pattern-either:
+      - pattern: 'eval($X)'
+      - pattern: 'exec($X)'
+
+  - id: cw-py-debug-true
+    languages: [python]
+    severity: WARNING
+    message: "Debug mode enabled. Leaks stack traces and can allow code execution (Werkzeug debugger)."
+    metadata: {cwe: "CWE-489", fix: "Disable debug in production (DEBUG=False / app.run(debug=False))."}
+    pattern-either:
+      - pattern: '$APP.run(..., debug=True, ...)'
+      - pattern: 'DEBUG = True'

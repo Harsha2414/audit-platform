@@ -1,0 +1,40 @@
+# clearward-audit: Full Audit agent
+
+One command turns a client's repository into a client-ready security report.
+
+```bash
+python3 audit.py ./client-repo --name "Acme" --url https://acme.app --ai
+```
+Output: `reports/acme/report.md` (send to client after review) and `reports/acme/findings.json`.
+
+## Install the engines (once, on your Mac)
+```bash
+brew install gitleaks osv-scanner
+pip3 install semgrep
+```
+Missing engines are skipped and the built-in scanner covers secrets, so it still works without them.
+
+## What it checks
+| Area | How |
+|---|---|
+| Secrets in code + git history | gitleaks + built-in rules (Supabase service_role, NEXT_PUBLIC_ leaks, .env committed) |
+| Code patterns | Bundled Clearward Semgrep rules (eval, command/SQL injection, SSRF, open redirect, XSS, JWT decode, service key in client code, Python pickle/yaml/shell) + Semgrep registry packs (OWASP Top 10) when online |
+| Dependencies | osv-scanner (all ecosystems), falls back to npm audit |
+| Supabase | Every public table has RLS; policies with `using (true)`; login-only policies without ownership checks; RLS disabled |
+| Firebase | Firestore/Storage rules `if true`, signed-in-only writes, test-mode expiry, Realtime DB `.read/.write: true` |
+| API routes | Maps Next.js (app + pages), Express-style and Supabase edge functions; flags routes without auth, admin routes, AI endpoints without rate limits |
+| Payments | Stripe webhooks without signature verification, prices taken from the request |
+| Live site (`--url`) | Same passive checks as the free website scan |
+| Claude review (`--ai`) | Removes false positives, re-rates severity, plain-English impact, specific fixes, executive summary |
+
+## Options
+- `--url URL`: also scan the live site (passive)
+- `--ai`: Claude review. Needs `ANTHROPIC_API_KEY`. Model: `CLEARWARD_MODEL` (default `claude-sonnet-5-5`)
+- `--offline`: skip online rule packs and OSV (fast; bundled rules still run)
+- `--out DIR`: report folder (default `reports/`)
+
+## Rules of use
+- Only with the client's written permission and scope. `--ai` sends masked findings and short code excerpts to the Anthropic API: say so in the scope email.
+- Read-only: never edits the client's repo, never uses a found key. Secrets are masked everywhere (terminal, JSON, report, AI prompt).
+- "needs review" findings are heuristics (route auth, ownership checks): confirm before sending the report.
+- Delete the client's repo copy when the audit is done.
