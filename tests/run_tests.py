@@ -1,9 +1,9 @@
-"""Regression test: the audit must find every planted issue in fixture-badapp and nothing in safe code."""
+"""Regression test: the audit must find every planted issue in fixtures/fixture-badapp and nothing in safe code."""
 import json, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 out = os.path.join(HERE, "_out")
-subprocess.run([sys.executable, os.path.join(ROOT, "audit.py"), os.path.join(HERE, "fixture-badapp"),
+subprocess.run([sys.executable, os.path.join(ROOT, "audit.py"), os.path.join(ROOT, "fixtures", "fixture-badapp"),
                 "--name", "fixture", "--out", out, "--offline"], capture_output=True)
 f = json.load(open(os.path.join(out, "fixture", "findings.json")))["findings"]
 titles = " | ".join(x["title"] for x in f)

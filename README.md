@@ -27,6 +27,8 @@ Missing engines are skipped and the built-in scanner covers secrets, so it still
 | Live site (`--url`) | Same passive checks as the free website scan |
 | Claude review (`--ai`) | Removes false positives, re-rates severity, plain-English impact, specific fixes, executive summary |
 
+**Note: semgrep skips `tests/` folders.** If the client's repo has no `.semgrepignore`, semgrep uses its built-in ignore list, which leaves out `tests/` and `test/` folders. So code patterns (eval, injection, XSS, ...) in those folders aren't checked. Secrets there are still scanned by gitleaks and the built-in secret scanner, which don't skip test folders. This is also why the test fixtures live in `fixtures/` and not under `tests/`.
+
 ## Options
 - `--url URL`: also scan the live site (passive)
 - `--ai`: Claude review. Needs `ANTHROPIC_API_KEY`. Model: `CLEARWARD_MODEL` (default `claude-sonnet-5-5`)
