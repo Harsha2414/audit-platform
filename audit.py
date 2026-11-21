@@ -161,19 +161,40 @@ def warn_missing(missing, when):
     print("\n".join(lines), file=sys.stderr)
 
 
+_ENGINE_ERROR = re.compile(r"\[ERROR\]|\bError:|\bexception\b|Traceback \(most recent call last\)|command not found")
+
+
+def engine_status(vcmd):
+    """Run an engine's version command. Return (healthy, detail): detail is the version when
+    healthy, otherwise the first error line (or exit code)."""
+    code, so, err = run(vcmd, timeout=60)
+    lines = [l.strip() for l in (so + "\n" + err).splitlines() if l.strip()]
+    bad = [l for l in lines if _ENGINE_ERROR.search(l)]
+    if code != 0 or bad:
+        return False, (bad[0] if bad else (lines[-1] if lines else "")) + f" (exit {code})"
+    out = [l.strip() for l in so.splitlines() if l.strip()] or lines
+    # semgrep prints warnings first and the bare version last; others lead with the version
+    ver = out[-1] if vcmd[0] == "semgrep" and out else (out[0] if out else "")
+    return True, ver or f"exit {code}"
+
+
 def check_engines():
-    """--check: verify every engine is installed and print its version. Exit 1 if any is missing."""
+    """--check: verify every engine is installed AND runs, and print its version.
+    Exit 1 if any is missing or broken (version command fails or prints an error)."""
     ok = True
     for n, vcmd, lost, install in ENGINES:
         if not have(n):
             ok = False
             print(f"MISSING  {n:12} {_off_path_hint(n) or 'not installed'}  →  {install}")
             continue
-        code, so, err = run(vcmd, timeout=60)
-        lines = [l.strip() for l in (so or err).splitlines() if l.strip()]
-        ver = lines[-1] if n == "semgrep" and lines else (lines[0] if lines else f"exit {code}")
-        print(f"OK       {n:12} {ver}  ({shutil.which(n)})")
-    print("\nAll engines installed." if ok else "\nWARNING: some engines are missing, audits will have coverage gaps.")
+        healthy, detail = engine_status(vcmd)
+        if not healthy:
+            ok = False
+            print(f"BROKEN   {n:12} {detail}  ({shutil.which(n)})")
+            continue
+        print(f"OK       {n:12} {detail}  ({shutil.which(n)})")
+    print("\nAll engines installed and working." if ok
+          else "\nWARNING: some engines are missing or broken, audits will have coverage gaps.")
     return 0 if ok else 1
 
 

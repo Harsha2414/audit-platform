@@ -3,4 +3,4 @@
 - Never modify the client's repository. Work on a copy; delete it after delivery.
 - Never use, test or print a found secret. Keep masking (va.mask / mask_text) on every output path.
 - Do not send unmasked code or secrets to any API. --ai only with client consent.
-- When adding a check: add a fixture to tests/ with a bad and a safe example, run `python3 tests/run_tests.py`, then commit.
+- When adding a check: add a fixture to fixtures/ (not tests/: semgrep skips it) with a bad and a safe example, run `python3 tests/run_tests.py`, then commit.
