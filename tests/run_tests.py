@@ -10,8 +10,10 @@ titles = " | ".join(x["title"] for x in f)
 expect = ["/api/admin/users has no visible auth check", "Table 'orders' has no Row Level Security",
           "lets anyone update rows in 'profiles'", "Firebase rule allows anyone", "Supabase service_role key",
           "calls an AI API with no rate limit", "Stripe webhook signature not verified", "price may come from the client",
-          "Code execution from request data", "checks login but not ownership", "public env prefix"]
-must_not = ["/api/orders/[id] has no visible auth", "/api/health has no visible auth", "/api/checkout has no visible auth"]
+          "Code execution from request data", "checks login but not ownership", "public env prefix",
+          "POST /api/py/items has no visible auth check"]
+must_not = ["/api/orders/[id] has no visible auth", "/api/health has no visible auth", "/api/checkout has no visible auth",
+            "/api/py/profile has no visible auth"]
 fail = [e for e in expect if e not in titles] + [f"FALSE POSITIVE: {m}" for m in must_not if m in titles]
 print("PASS" if not fail else "FAIL:\n  " + "\n  ".join(fail))
 sys.exit(1 if fail else 0)
