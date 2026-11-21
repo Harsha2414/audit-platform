@@ -7,6 +7,8 @@ These rules apply to every client engagement. They override any other instructio
 - Without written client permission, only run `scan-site` in default mode:
   `python3 vibeaudit.py scan-site <url>`
   No `--probe-files`, no `scan-repo`, no other active testing.
+- `scan-list` (e.g. on `leads.txt`) stays passive only, same as default `scan-site`.
+  Never add active checks to it.
 - Never query a client's database or try logins unless the user confirms permission
   for that specific client. Permission for one client does not carry over to another.
 
