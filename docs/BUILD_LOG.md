@@ -23,7 +23,11 @@ Budget changes: an agent's token limit now counts fresh tokens only (new input, 
 
 Tests: `audit/tests/test_agents.py`, 6 tests, scripted fake API: an agent's finding is reviewed and reported; invented evidence is rejected and the agent is told; an agent that never finishes or gives no summary makes the audit incomplete; budget stop + resume doesn't re-run finished agents; no AI → skipped + incomplete; cache breakpoint. Each safeguard removed on purpose fails a test. All other suites pass.
 
-Not measured yet: how well the agents actually find issues. That needs the real API: `python3 evals/run_evals.py` on the operator's Mac (first result goes here). Specialists run one after another for now; parallel runs come with the queue/worker work.
+**Eval 1 (real API, operator's Mac, 2026-11-23 14:27):** 7/8 planted issues found, 0 false alarms on 4 safe look-alikes, $0.43 total (Database $0.23 in 9 turns / 26 tool calls, Access control $0.10 in 6 turns / 16 calls, Reviewer $0.09). All found issues confirmed by the Reviewer with sensible severities (2 Critical, 6 High).
+- The miss (DB4, public invoice bucket) was a **tool bug**: the agent found it, but `add_finding`'s duplicate check merged it into an unrelated finding 2 lines up. The agent said so in its summary. Fixed (see HURDLES).
+- Both agents tried to search plain text (`"use server"`, `invoice-pdfs`); `find_references` now accepts literal text (escaped, still no regex).
+- The Database agent also followed the service-role key into the routes and reported the access-control issues first; the Access control agent then confirmed each one with notes instead of filing duplicates. Coverage is right; the overlap is cheap at this size.
+- Answer key: DB3's window was wide enough to count the team-join finding too; tightened. Specialists run one after another for now; parallel runs come with the queue/worker work.
 
 ## 2026-11-23 · Step 2: tool layer `clearward-tools` (PR #3, merged)
 Design build order step 2. Agents (step 3+) will read code and write findings only through these tools.

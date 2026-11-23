@@ -15,9 +15,9 @@ must_find:
     within: 2
   - id: DB3
     what: security definer delete_account callable by anon, no auth.uid() check
-    file: supabase/migrations/001_init.sql
-    near: "create function public.delete_account"
-    within: 7
+    files:  # the function or its grant line (a wider window would also count the team-join finding)
+      - {file: supabase/migrations/001_init.sql, near: "create function public.delete_account", within: 1}
+      - {file: supabase/migrations/001_init.sql, near: "grant execute on function public.delete_account", within: 0}
   - id: DB4
     what: invoice PDFs in a public storage bucket
     file: supabase/migrations/001_init.sql

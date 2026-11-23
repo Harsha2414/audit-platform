@@ -6,6 +6,16 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-23 · The eval's one miss was our tool, not the AI
+- **Problem:** first real eval found 7/8; the public invoice-PDF bucket was "missed".
+- **Cause:** the agent did find it. `add_finding` treated any finding in the same file and category within 3 lines as a duplicate, so the bucket (line 52) was merged into the unrelated `delete_account` finding (line 50). The agent wrote this in its `not_checked` list.
+- **Fix:** a duplicate is now the same line, or the same rule within 3 lines. Test added with two different problems 2 lines apart (fails on the old check).
+- **Lesson:** read the agents' traces and summaries before blaming the model. A miss can be a harness bug.
+
+## 2026-11-23 · Agents couldn't search for plain text
+- **Cause:** `find_references` only took identifiers, to keep regexes out. Agents needed `"use server"` and a bucket name.
+- **Fix:** literal text is allowed and matched exactly (escaped), identifiers still match whole words.
+
 ## 2026-11-23 · Token limits would have stopped agents almost at once
 - **Problem:** an agent re-sends its whole conversation every turn. Counting all of it against the agent's limit (e.g. 80k for Database) would end a 10-turn investigation early, and the limit stopped the whole audit.
 - **Fix:** limits count fresh tokens only (new input, cache writes, output); one cache breakpoint moves to the newest message each turn, so re-reads cost 5%. Hitting an agent's own limit stops only that agent and marks the audit incomplete; the audit-wide $ cap still stops everything.
