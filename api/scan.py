@@ -118,8 +118,8 @@ def _ip_allowed(ip):
 
 
 def resolve_checked(host, port):
-    """Resolve `host` once and check EVERY address. Return one (family, sockaddr) to connect to.
-    Callers must connect to exactly this address, never resolve again."""
+    """Resolve `host` once and check EVERY address. Return the checked [(family, sockaddr), ...] in
+    resolver order. Callers connect only to these addresses and never resolve again."""
     if not host:
         raise BlockedTarget("missing host")
     if not _port_allowed(port):
@@ -139,8 +139,11 @@ def resolve_checked(host, port):
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if not _ip_allowed(ip):
             raise BlockedTarget("non-public address")
-    family, _, _, _, sockaddr = infos[0]
-    return family, sockaddr
+    addrs = []
+    for family, _, _, _, sockaddr in infos:
+        if (family, sockaddr) not in addrs:
+            addrs.append((family, sockaddr))
+    return addrs
 
 
 def check_host(host, port=443):
@@ -159,16 +162,26 @@ def _open_socket(family, sockaddr, timeout):
     return s
 
 
+def _connect_checked(host, port):
+    """Connect to the first reachable address from ONE checked lookup (IPv6 and IPv4 both tried,
+    like socket.create_connection, but never re-resolving). Each attempt is capped by the deadline."""
+    err = None
+    for family, sockaddr in resolve_checked(host, port):
+        try:
+            return _open_socket(family, sockaddr, _timeout())
+        except OSError as e:
+            err = e
+    raise err
+
+
 class _PinnedHTTPConnection(http.client.HTTPConnection):
     def connect(self):
-        family, sockaddr = resolve_checked(self.host, self.port)
-        self.sock = _open_socket(family, sockaddr, _timeout())
+        self.sock = _connect_checked(self.host, self.port)
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     def connect(self):
-        family, sockaddr = resolve_checked(self.host, self.port)
-        sock = _open_socket(family, sockaddr, _timeout())
+        sock = _connect_checked(self.host, self.port)
         # TLS is verified against the hostname (SNI + certificate), not the IP we connected to
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 

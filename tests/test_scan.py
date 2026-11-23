@@ -21,6 +21,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCAN_PY = os.path.join(ROOT, "api", "scan.py")
 PUBLIC_IP = "93.184.216.34"  # a global address; connections to it are routed to the local test server
+DOWN_IP = "2606:2800:220:1::1"  # a global IPv6 address that the fake network refuses (unreachable IPv6)
 _n = [0]
 
 
@@ -94,7 +95,8 @@ class Site(BaseHTTPRequestHandler):
 
 
 class Net:
-    """Fake DNS + socket routing. resolve[host] is an IP, or a list consumed one lookup at a time."""
+    """Fake DNS + socket routing. resolve[host] is an IP, a tuple of IPs (one answer with several
+    addresses), or a list of those consumed one lookup at a time."""
 
     def __init__(self, server_port):
         self.port = server_port
@@ -109,11 +111,19 @@ class Net:
             return self._real_getaddrinfo(host, port, *a, **k)
         self.lookups.append(host)
         v = self.resolve[host]
-        ip = v.pop(0) if isinstance(v, list) else v
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+        ips = v.pop(0) if isinstance(v, list) else v
+        out = []
+        for ip in (ips if isinstance(ips, tuple) else (ips,)):
+            if ":" in ip:
+                out.append((socket.AF_INET6, socket.SOCK_STREAM, 6, "", (ip, port, 0, 0)))
+            else:
+                out.append((socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)))
+        return out
 
     def open_socket(self, family, sockaddr, timeout):
         self.connected.append(sockaddr[0])
+        if sockaddr[0] == DOWN_IP:
+            raise ConnectionRefusedError(61, "unreachable (fake)")
         if sockaddr[0] == PUBLIC_IP:
             return self._real_open(socket.AF_INET, ("127.0.0.1", self.port), timeout)
         return self._real_open(family, sockaddr, timeout)  # only reachable if validation is broken
@@ -194,6 +204,19 @@ class T1DnsRebinding(Base):
         self.fetch("http://start.test/redir-rebind")
         self.assertEqual(self.net.lookups.count("rebind2.test"), 1)
         self.assertEqual(self.net.connected, [PUBLIC_IP, PUBLIC_IP])
+
+    def test_unreachable_first_address_falls_back_to_next_checked_one(self):
+        self.net.resolve["dual.test"] = [(DOWN_IP, PUBLIC_IP), "127.0.0.1"]
+        (st, _, body), _ = self.fetch("http://dual.test/ok")
+        self.assertEqual(st, 200)
+        self.assertEqual(self.net.connected, [DOWN_IP, PUBLIC_IP])
+        self.assertEqual(self.net.lookups.count("dual.test"), 1, "fallback must not resolve again")
+
+    def test_one_private_address_in_the_answer_blocks_the_host(self):
+        self.net.resolve["mixed.test"] = (PUBLIC_IP, "127.0.0.1")
+        (st, _, _), _ = self.fetch("http://mixed.test/ok")
+        self.assertEqual(st, 0)
+        self.assertEqual(self.net.connected, [])
 
     def test_https_uses_hostname_for_sni_and_certificate(self):
         seen = {}
