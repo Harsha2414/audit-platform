@@ -11,7 +11,8 @@ expect = ["/api/admin/users has no visible auth check", "Table 'orders' has no R
           "lets anyone update rows in 'profiles'", "Firebase rule allows anyone", "Supabase service_role key",
           "calls an AI API with no rate limit", "Stripe webhook signature not verified", "price may come from the client",
           "Code execution from request data", "checks login but not ownership", "public env prefix",
-          "POST /api/py/items has no visible auth check"]
+          "POST /api/py/items has no visible auth check",
+          "Supabase secret key (sb_secret_)", "Supabase publishable key (sb_publishable_)"]
 must_not = ["/api/orders/[id] has no visible auth", "/api/health has no visible auth", "/api/checkout has no visible auth",
             "/api/py/profile has no visible auth"]
 fail = [e for e in expect if e not in titles] + [f"FALSE POSITIVE: {m}" for m in must_not if m in titles]

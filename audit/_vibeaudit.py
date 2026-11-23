@@ -7,12 +7,16 @@ Commands
   scan-site <url>    Passive scan of a live site: crawls public same-site links, reads every JS
                      bundle (incl. Next.js build manifest + lazy chunks) for exposed keys,
                      security headers, CORS. Only fetches what a browser visitor could load.
+  scan-list <file>   Run scan-site on every URL in a file (one per line, # for comments).
+                     Writes reports/<domain>/scan.md + scan.json and reports/summary.md.
+                     Waits --delay seconds between sites (default 2.5). Passive only.
 
 Options
   --report FILE      Also write a Markdown findings table for the client report.
   --json FILE        Also write findings as JSON.
   --max-pages N      (scan-site) Pages to crawl, default 15.
   --max-scripts N    (scan-site) JS files to read, default 150.
+  --delay S          (scan-list) Seconds to wait between sites, default 2.5.
   --no-history       (scan-repo) Skip git history.
   --probe-files      (scan-site) Also request /.env, /.git/config. Only with permission.
 
@@ -25,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -66,6 +71,14 @@ SECRET_RULES = [
     ("db-url", "Database URL with password",
      r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s:'\"/]+:[^\s@'\"]+@[^\s'\"]+", "Critical",
      "Change the database password and keep the URL in server env vars only."),
+    # Supabase's newer API keys. sb_secret_ works like service_role (bypasses RLS); sb_publishable_
+    # replaces the anon key and is meant to be in the browser.
+    ("supabase-secret-key", "Supabase secret key (sb_secret_)", r"\bsb_secret_[A-Za-z0-9_\-]{20,}", "Critical",
+     "This key bypasses Row Level Security, like service_role. Delete it in Supabase (Settings > API Keys), "
+     "create a new one, and use it only in server code."),
+    ("supabase-publishable-key", "Supabase publishable key (sb_publishable_)", r"\bsb_publishable_[A-Za-z0-9_\-]{20,}",
+     "Info", "Public by design (it replaces the anon key). With permission: confirm RLS is enabled on every table "
+     "and policies restrict rows to their owner."),
     ("generic-secret", "Hard-coded secret-looking value",
      r"(?i)\b(?:api[_-]?secret|client[_-]?secret|secret[_-]?key|private[_-]?key|auth[_-]?token|access[_-]?token)"
      r"\s*[:=]\s*['\"][A-Za-z0-9_\-\.]{16,}['\"]", "High",
@@ -100,7 +113,10 @@ PLACEHOLDER_RE = re.compile(r"(?i)(x{6,}|your[_-]?|example|placeholder|dummy|cha
 
 def mask(s):
     s = " ".join(s.split())
-    return s if len(s) <= 12 else f"{s[:6]}...{s[-4:]}"
+    if len(s) > 12:
+        return f"{s[:6]}...{s[-4:]}"
+    # short values: 6+4 would reveal nearly all of it, so show at most 2 chars
+    return f"{s[:2]}..." if len(s) > 4 else "***"
 
 
 def jwt_role(token):
@@ -458,6 +474,59 @@ def write_report(findings, target, path):
     print(f"Report table written to {path}")
 
 
+def site_dir(url):
+    host = urllib.parse.urlparse(url if "://" in url else "https://" + url).netloc
+    return os.path.join("reports", re.sub(r"[^A-Za-z0-9.\-]", "_", host) or "unknown")
+
+
+def scan_list(path, max_scripts=150, delay=2.5, max_pages=15):
+    with open(path, encoding="utf-8") as fh:
+        urls = [l.strip() for l in fh if l.strip() and not l.strip().startswith("#")]
+    rows = []
+    for n, url in enumerate(urls, 1):
+        if n > 1 and delay > 0:
+            time.sleep(delay)  # be polite: don't hit sites back to back
+        sys.stdout.flush()
+        print(f"\n=== [{n}/{len(urls)}] {url}", file=sys.stderr)
+        try:
+            res = scan_site(url, max_scripts, max_pages=max_pages)
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"
+            print(f"  FAILED: {err}", file=sys.stderr)
+            rows.append({"url": url, "error": err})
+            continue
+        print_findings(res, url)
+        d = site_dir(url)
+        os.makedirs(d, exist_ok=True)
+        write_report(res, url, os.path.join(d, "scan.md"))
+        with open(os.path.join(d, "scan.json"), "w", encoding="utf-8") as fh:
+            json.dump(res.sorted(), fh, indent=2)
+        items = res.sorted()
+        counts = {s: sum(1 for f in items if f["severity"] == s) for s in SEV_ORDER}
+        top = next((f"{f['severity']}: {f['title']}" for f in items if f["severity"] != "Info"), "none")
+        rows.append({"url": url, "counts": counts, "top": top})
+
+    ok = sorted((r for r in rows if "counts" in r),
+                key=lambda r: tuple(-r["counts"][s] for s in ("Critical", "High", "Medium", "Low")))
+    failed = [r for r in rows if "error" in r]
+    lines = ["## Scan summary", "", "| URL | Critical | High | Medium | Low | Top finding |",
+             "|---|---|---|---|---|---|"]
+    for r in ok:
+        c = r["counts"]
+        cells = [r["url"], str(c["Critical"]), str(c["High"]), str(c["Medium"]), str(c["Low"]), r["top"]]
+        lines.append("| " + " | ".join(x.replace("|", "\\|") for x in cells) + " |")
+    for r in failed:
+        cells = [r["url"], "-", "-", "-", "-", "FAILED: " + r["error"][:100]]
+        lines.append("| " + " | ".join(x.replace("|", "\\|") for x in cells) + " |")
+    table = "\n".join(lines) + "\n"
+    print("\n" + table)
+    os.makedirs("reports", exist_ok=True)
+    with open(os.path.join("reports", "summary.md"), "w", encoding="utf-8") as fh:
+        fh.write(table)
+    print("Summary written to reports/summary.md")
+    return min((SEV_ORDER[s] for r in ok for s in ("Critical", "High") if r["counts"][s]), default=9)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Security scanner for AI-built web apps.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -470,11 +539,20 @@ def main():
     s.add_argument("--max-pages", type=int, default=15, help="same-site pages to crawl (public links only)")
     s.add_argument("--probe-files", action="store_true",
                    help="also request /.env and /.git/config (ONLY with written permission)")
+    l = sub.add_parser("scan-list", help="scan-site every URL in a file (default passive mode only)")
+    l.add_argument("file")
+    l.add_argument("--max-scripts", type=int, default=150)
+    l.add_argument("--max-pages", type=int, default=15, help="same-site pages to crawl per site (public links only)")
+    l.add_argument("--delay", type=float, default=2.5, help="seconds to wait between sites (default 2.5)")
     for p in (r, s):
         p.add_argument("--report")
         p.add_argument("--json")
     a = ap.parse_args()
 
+    if a.cmd == "scan-list":
+        if a.delay < 0:
+            ap.error("--delay must be 0 or more")
+        sys.exit(1 if scan_list(a.file, a.max_scripts, a.delay, a.max_pages) <= 1 else 0)
     if a.cmd == "scan-repo":
         target, res = a.path, scan_repo(a.path, history=not a.no_history)
     else:
