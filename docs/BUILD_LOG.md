@@ -4,7 +4,7 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 
 ---
 
-## 2026-11-23 · Step 3: Database and Access control agents (branch `feat/step3-specialists`)
+## 2026-11-23 · Step 3: Database and Access control agents (PR #4, merged)
 Design build-order step 3. The first agents that investigate code themselves, through clearward-tools.
 
 | Piece | File |
@@ -36,7 +36,13 @@ Tests: `audit/tests/test_agents.py`, 6 tests, scripted fake API: an agent's find
 - 51 findings, 25 of them noise from the scanner's policy patterns (`to authenticated` called "publicly readable"; helper functions like `is_member()` and `exists (select … from posts)` called "no ownership check"). The Reviewer dismissed most, but 10 stayed as High "needs review".
 - The Reviewer used 85k of its 100k limit, and hitting it would have stopped the whole audit.
 
-Fixes (same PR): token allowances sized from this run (database 250k / 50 turns, access_control 200k / 50 turns, reviewer 400k); the Reviewer hitting its limit now leaves the rest for a human (incomplete) instead of stopping the audit; a cut-off agent keeps its turn/tool counts; the scanner tells signed-in-only from public (Medium, not High) and leaves helper-function and `exists(...)` policies to the Database agent. On Den the scanner's database findings went from 28 High to 0 High + 11 Medium. Fixture-badapp got 3 safe look-alikes for these patterns. Specialists run one after another for now; parallel runs come with the queue/worker work.
+Fixes (same PR): token allowances sized from this run (database 250k / 50 turns, access_control 200k / 50 turns, reviewer 400k); the Reviewer hitting its limit now leaves the rest for a human (incomplete) instead of stopping the audit; a cut-off agent keeps its turn/tool counts; the scanner tells signed-in-only from public (Medium, not High) and leaves helper-function and `exists(...)` policies to the Database agent. On Den the scanner's database findings went from 28 High to 0 High + 11 Medium. Fixture-badapp got 3 safe look-alikes for these patterns.
+
+**Real repo 1, run 2 (after the fixes, 2026-11-23 15:05): complete**, $1.26 (Database $0.56 in 21 turns / 45 tool calls, Access control $0.23, Reviewer $0.48). 34 findings: the Reviewer dismissed 17 (scanner and Semgrep noise), 17 reported, 4 left as "needs review" because the Reviewer wanted more context than its excerpt. The Database agent reported 3 real issues (a user-editable column that keeps a verified status across tenants, private-post attachments in a public bucket, account enumeration); Access control found none and said why. Same app, two runs: one Low issue from run 1 wasn't repeated and one Medium was new, and the main issue was High in run 1 and Medium in run 2. Agent judgment varies between runs, which is one reason a human approves every report.
+
+**Eval 3 (same day, 15:12):** 8/8, 0 false alarms, $0.41. The scanner and budget changes didn't hurt.
+
+**Step 3 done:** fixtures pass and one real repo tried (design rule). Next improvements seen in the data: give the Reviewer the read_excerpt tool (design §3) so "needs more context" cases can be settled, and run each eval twice to see variance. Specialists run one after another for now; parallel runs come with the queue/worker work.
 
 ## 2026-11-23 · Step 2: tool layer `clearward-tools` (PR #3, merged)
 Design build order step 2. Agents (step 3+) will read code and write findings only through these tools.
