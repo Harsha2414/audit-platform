@@ -28,7 +28,8 @@ Exit code is 1 when there are Critical or High findings (useful in CI later).
 ## What it checks
 
 - **Secrets:** OpenAI, Anthropic, Stripe, AWS, GitHub, Slack, SendGrid, Resend, Twilio,
-  Google keys, private keys, database URLs with passwords, Supabase `service_role` JWTs,
+  Google keys, private keys, database URLs with passwords, Supabase `service_role` JWTs and
+  `sb_secret_` keys (Critical; `sb_publishable_` is reported as Info, public by design),
   generic hard-coded secrets. Also checks git history, so deleted secrets still show up.
 - **Config mistakes:** `.env` committed, `.env` not in `.gitignore`, secrets behind
   `NEXT_PUBLIC_` / `VITE_` / `REACT_APP_` prefixes, Firebase rules `if true`,
@@ -45,3 +46,17 @@ rate limits on AI endpoints, Stripe webhook verification, file upload rules.
 
 Never use a key you find. Mask keys in messages and reports (the tool already does).
 Report privately.
+
+## One engine, three projects
+
+`vibeaudit.py` is the single source of truth for the scanner engine. Copies live in
+`clearward/api/_vibeaudit.py` (website free scan) and `clearward-audit/_vibeaudit.py` (Full Audit agent).
+Never edit the copies: change `vibeaudit.py`, then
+
+```bash
+python3 tests/test_engine.py      # this repo's tests (offline)
+python3 sync_engine.py            # copy to the other two projects
+python3 sync_engine.py --check    # exit 1 if any copy has drifted
+```
+
+and run `python3 tests/test_scan.py` in clearward and `python3 tests/run_tests.py` in clearward-audit.
