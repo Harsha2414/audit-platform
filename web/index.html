@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clearward — Security checks for apps built with AI</title>
+<meta name="description" content="Fixed-price security audits for apps built with Lovable, Bolt, Cursor, v0 and Replit. Find exposed API keys, open databases and broken access control before your users do.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter+Tight:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#12161b; --line:#232a32; --text:#e8ecef; --muted:#9aa5b1;
+    --accent:#3ddc97; --crit:#ff5c5c; --high:#ffb347; --med:#ffd866;
+    --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace; --sans:"Inter Tight",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:17px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  a{color:inherit}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  nav{display:flex;justify-content:space-between;align-items:center;padding:22px 0}
+  .logo{font-family:var(--mono);font-weight:500;letter-spacing:-.02em;text-decoration:none}
+  .logo span{color:var(--accent)}
+  nav .links a{color:var(--muted);text-decoration:none;margin-left:24px;font-size:15px}
+  nav .links a:hover{color:var(--text)}
+  nav .links a.btn{color:#06130d}
+  .btn{display:inline-block;background:var(--accent);color:#06130d;font-weight:600;text-decoration:none;padding:13px 22px;border-radius:8px;border:0;cursor:pointer;font-size:16px;font-family:var(--sans)}
+  .btn:hover{filter:brightness(1.08)}
+  .btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+  .btn.ghost:hover{border-color:var(--muted)}
+
+  header.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center;padding:56px 0 88px}
+  .eyebrow{font-family:var(--mono);font-size:13px;color:var(--accent);letter-spacing:.04em;text-transform:uppercase;margin-bottom:18px}
+  h1{font-size:clamp(36px,5vw,56px);line-height:1.05;letter-spacing:-.03em;font-weight:700;margin-bottom:22px}
+  .lead{color:var(--muted);font-size:19px;max-width:34em;margin-bottom:30px}
+  .cta-row{display:flex;gap:12px;flex-wrap:wrap}
+  .small{font-size:14px;color:var(--muted);margin-top:14px}
+
+  .terminal{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-family:var(--mono);font-size:13.5px;box-shadow:0 30px 80px -30px rgba(0,0,0,.7)}
+  .terminal .bar{display:flex;gap:7px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .terminal .bar i{width:11px;height:11px;border-radius:50%;background:#2c343d;display:block}
+  .terminal pre{padding:18px 18px 22px;white-space:pre-wrap;color:#c7d0d8;line-height:1.7}
+  .c{color:var(--crit)} .h{color:var(--high)} .m{color:var(--med)} .ok{color:var(--accent)} .dim{color:#66717d}
+
+  section{padding:80px 0;border-top:1px solid var(--line)}
+  h2{font-size:clamp(28px,3.4vw,38px);letter-spacing:-.025em;line-height:1.15;margin-bottom:14px}
+  .sub{color:var(--muted);max-width:40em;margin-bottom:44px}
+
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px}
+  .card h3{font-size:18px;margin-bottom:8px;letter-spacing:-.01em}
+  .card p{color:var(--muted);font-size:15.5px}
+  .tag{display:inline-block;font-family:var(--mono);font-size:11.5px;padding:3px 8px;border-radius:5px;margin-bottom:14px;border:1px solid}
+  .tag.c{border-color:rgba(255,92,92,.4)} .tag.h{border-color:rgba(255,179,71,.4)} .tag.m{border-color:rgba(255,216,102,.4)}
+
+  .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;counter-reset:s}
+  .step{padding-top:18px;border-top:2px solid var(--accent)}
+  .step::before{counter-increment:s;content:"0" counter(s);font-family:var(--mono);color:var(--accent);font-size:13px;display:block;margin-bottom:10px}
+  .step h3{font-size:17px;margin-bottom:6px}
+  .step p{color:var(--muted);font-size:15px}
+
+  .pricing{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+  .plan{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:26px 22px;display:flex;flex-direction:column}
+  .plan.feat{border-color:var(--accent);position:relative}
+  .plan.feat::after{content:"Most popular";position:absolute;top:-11px;left:22px;background:var(--accent);color:#06130d;font-size:12px;font-weight:600;padding:2px 9px;border-radius:5px}
+  .plan h3{font-size:18px;margin-bottom:4px}
+  .plan .price{font-size:36px;font-weight:700;letter-spacing:-.03em;margin:10px 0 2px}
+  .plan .reg{font-size:13px;color:#66717d;font-family:var(--mono)}
+  .plan .per{color:var(--muted);font-size:14px;margin-bottom:18px}
+  .plan ul{list-style:none;margin-bottom:24px;flex:1}
+  .plan li{font-size:15px;color:#c7d0d8;padding:6px 0 6px 22px;position:relative}
+  .plan li::before{content:"✓";position:absolute;left:0;color:var(--accent)}
+  .plan .btn{text-align:center;width:100%}
+  .note{color:var(--muted);font-size:14px;margin-top:20px}
+
+  .about{display:grid;grid-template-columns:1fr 1.3fr;gap:48px;align-items:start}
+  .about p{color:#c7d0d8;margin-bottom:14px}
+  .facts{font-family:var(--mono);font-size:14px;color:var(--muted);border-left:2px solid var(--line);padding-left:18px}
+  .facts div{padding:6px 0}
+
+  details{border-bottom:1px solid var(--line);padding:18px 0}
+  summary{cursor:pointer;font-weight:600;font-size:17px;list-style:none;display:flex;justify-content:space-between}
+  summary::after{content:"+";color:var(--muted);font-family:var(--mono)}
+  details[open] summary::after{content:"–"}
+  details p{color:var(--muted);margin-top:10px;max-width:46em}
+
+  .final{text-align:center;padding:96px 0}
+  .final h2{margin-bottom:16px}
+  .final .sub{margin:0 auto 32px}
+  footer{border-top:1px solid var(--line);padding:28px 0;color:#66717d;font-size:14px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+
+  @media (max-width:900px){
+    header.hero,.about{grid-template-columns:1fr}
+    .grid3{grid-template-columns:1fr}
+    .steps,.pricing{grid-template-columns:1fr 1fr}
+    nav .links a:not(.btn){display:none}
+  }
+  @media (max-width:560px){ .steps,.pricing{grid-template-columns:1fr} }
+
+  .scanbox{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px}
+  .scanform{display:flex;gap:10px;flex-wrap:wrap}
+  .scanform input{flex:1;min-width:240px;background:#0b0d10;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:13px 14px;font-size:16px;font-family:var(--mono)}
+  .scanform input:focus{outline:none;border-color:var(--accent)}
+  .scanform .btn[disabled]{opacity:.6;cursor:wait}
+  #scan-result{margin-top:22px}
+  .counts{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 18px}
+  .count{border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-width:92px}
+  .count b{display:block;font-size:24px;letter-spacing:-.02em}
+  .count span{font-size:12px;color:var(--muted);font-family:var(--mono);text-transform:uppercase}
+  .count.c b{color:var(--crit)} .count.h b{color:var(--high)} .count.m b{color:var(--med)}
+  .issues{list-style:none;margin:0 0 18px}
+  .issues li{padding:9px 0;border-bottom:1px solid var(--line);font-size:15px;display:flex;gap:12px;align-items:baseline}
+  .issues .sev{font-family:var(--mono);font-size:12px;min-width:64px}
+  .issues .where{display:block;color:var(--muted);font-family:var(--mono);font-size:12.5px;word-break:break-all;margin-top:3px}
+  .issues .fix{display:block;color:#c7d0d8;font-size:14px;margin-top:3px}
+  .verify{border:1px dashed var(--line);border-radius:10px;padding:18px;margin-top:8px}
+  .verify code{display:block;background:#0b0d10;border:1px solid var(--line);border-radius:6px;padding:10px;font-family:var(--mono);font-size:13px;word-break:break-all;margin:10px 0;color:#c7d0d8}
+  .msg{color:var(--muted);font-size:15px}
+  .msg.err{color:var(--crit)}
+  .spinner{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-right:8px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a href="#" class="logo">clear<span>ward</span></a>
+    <div class="links">
+      <a href="#checks">What we check</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#faq">FAQ</a>
+      <a href="#scan" class="btn" style="margin-left:24px;padding:9px 16px;font-size:15px">Free scan</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div>
+      <div class="eyebrow">For apps built with Lovable · Bolt · Cursor · v0 · Replit</div>
+      <h1>Your AI built the app. Who checked the security?</h1>
+      <p class="lead">AI tools ship fast, and they often ship API keys in the browser, databases anyone can read, and routes with no login check. A senior engineer finds these before your users or attackers do. Fixed price. Report in 48 hours.</p>
+      <div class="cta-row">
+        <a href="#scan" class="btn">Scan my app free</a>
+        <a href="#pricing" class="btn ghost">See pricing</a>
+      </div>
+      <p class="small">No signup and no access needed. We only look at what any visitor's browser already sees.</p>
+    </div>
+    <div class="terminal" aria-label="Example scan output">
+      <div class="bar"><i></i><i></i><i></i></div>
+<pre><span class="dim">$</span> clearward scan https://your-app.com
+<span class="dim">  scanned 9 pages, 41 script files</span>
+
+<span class="c">[1] CRITICAL</span>  OpenAI API key in frontend
+    where:    /_next/static/chunks/app/chat.js
+    evidence: sk-pro...x9Qa
+<span class="c">[2] CRITICAL</span>  Supabase service_role key
+    where:    /assets/index-4f2a.js
+<span class="h">[3] HIGH</span>      No rate limit on /api/generate
+<span class="m">[4] MEDIUM</span>    Missing Content-Security-Policy
+
+<span class="ok">→ fix steps included for every finding</span></pre>
+    </div>
+  </header>
+</div>
+
+<section id="scan">
+  <div class="wrap">
+    <h2>Free scan: paste your app's URL</h2>
+    <p class="sub">We check what any visitor's browser can already see: your public pages and JavaScript. Takes about 30 seconds. You get a summary right away; verify you own the site to see exact locations and fixes.</p>
+    <div class="scanbox">
+      <form class="scanform" id="scanform">
+        <input id="scanurl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://your-app.com" aria-label="Your app URL" required>
+        <button class="btn" id="scanbtn" type="submit">Scan my app</button>
+      </form>
+      <p class="small">Only scan sites you own or manage. We never use, test or store any key we find.</p>
+      <div id="scan-result" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section id="checks">
+  <div class="wrap">
+    <h2>The mistakes AI-built apps make most</h2>
+    <p class="sub">Every audit covers these checks, plus anything specific to how your app works.</p>
+    <div class="grid3">
+      <div class="card"><span class="tag c">Critical</span><h3>Secret keys in the browser</h3><p>OpenAI, Anthropic, Stripe, AWS or Supabase service keys bundled into frontend JavaScript, where anyone can copy them and run up your bill.</p></div>
+      <div class="card"><span class="tag c">Critical</span><h3>Open database rules</h3><p>Supabase Row Level Security turned off, or Firebase rules set to allow everyone. Anyone with your public key can read or change every row.</p></div>
+      <div class="card"><span class="tag h">High</span><h3>Broken access control</h3><p>Change one ID in a URL and see another user's orders, messages or files. The most common issue in apps with user accounts.</p></div>
+      <div class="card"><span class="tag h">High</span><h3>Unprotected API routes</h3><p>Admin or <code>/api</code> endpoints that work without logging in, and AI endpoints with no rate limit that anyone can spam on your account.</p></div>
+      <div class="card"><span class="tag h">High</span><h3>Payment logic</h3><p>Prices set in the browser, unverified Stripe webhooks, and upgrades that can be triggered without paying.</p></div>
+      <div class="card"><span class="tag m">Medium</span><h3>Secrets in git history</h3><p>Keys you deleted months ago are still in your repo's history. We scan every commit, plus committed <code>.env</code> files and leaky env prefixes.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p class="sub">Scans and audits run automatically and only read your app. Nothing beyond your public pages is tested without your written permission.</p>
+    <div class="steps">
+      <div class="step"><h3>Pick a plan</h3><p>Choose a Quick Scan, Full Audit or Monthly Watch. Full Audits start with a short scope confirmation.</p></div>
+      <div class="step"><h3>Share access</h3><p>Read access to your repo and a test login. For a Quick Scan, just your URL.</p></div>
+      <div class="step"><h3>Get your report</h3><p>Plain-English findings ranked by severity, with exact fix steps. Secrets are always masked.</p></div>
+      <div class="step"><h3>Need fixes? Get a quote</h3><p>Send us your report and we quote a fixed price to fix every Critical and High issue, then re-test and mark each item fixed.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="pricing">
+  <div class="wrap">
+    <h2>Fixed prices. No hourly surprises.</h2>
+    <p class="sub">Launch pricing for our first clients. Compare with a typical professional penetration test at $5,000 or more.</p>
+    <div class="pricing">
+      <div class="plan">
+        <h3>Quick Scan</h3>
+        <div class="price">$49</div><div class="reg">launch price · regular $99</div>
+        <div class="per">one-time · 24 hours</div>
+        <ul><li>Automated scan of your live app</li><li>Exposed keys, headers, CORS</li><li>1-page findings summary</li></ul>
+        <a href="#" class="btn ghost" data-plan="quick-scan">Buy Quick Scan</a>
+      </div>
+      <div class="plan feat">
+        <h3>Full Audit</h3>
+        <div class="price">$149</div><div class="reg">launch price · regular $399</div>
+        <div class="per">one-time · 2–3 days</div>
+        <ul><li>Everything in Quick Scan</li><li>Repo + git history scan</li><li>Manual checks: database rules, access control, API routes, payments</li><li>3–4 page report with fix steps</li></ul>
+        <a href="#" class="btn" data-plan="full-audit">Buy Full Audit</a>
+      </div>
+      <div class="plan">
+        <h3>Audit + Fix</h3>
+        <div class="price">Custom</div><div class="reg">quoted per app</div>
+        <div class="per">after a short call · usually 5–7 days</div>
+        <ul><li>Everything in Full Audit</li><li>We fix all Critical &amp; High issues in your code</li><li>Key rotation help</li><li>Re-test and final report</li></ul>
+        <a href="#" class="btn ghost" data-plan="audit-fix">Contact us for a quote</a>
+      </div>
+      <div class="plan">
+        <h3>Monthly Watch</h3>
+        <div class="price">$99</div><div class="reg">launch price · regular $199</div>
+        <div class="per">per app · monthly</div>
+        <ul><li>Re-scan after every release</li><li>Alert within 24h on new Critical issues</li><li>Monthly report</li><li>Cancel anytime</li></ul>
+        <a href="#" class="btn ghost" data-plan="monthly-watch">Start Monthly Watch</a>
+      </div>
+    </div>
+    <p class="note">Quick Scan, Full Audit and Monthly Watch only read your app and never change your code. Audit + Fix is quoted after we see the report, billed 50% upfront and 50% on delivery.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap about">
+    <div>
+      <h2>Who does the work</h2>
+    </div>
+    <div>
+      <p>I'm Harsha Vardhan, a senior full stack engineer with about 7 years of experience building banking and fintech systems, where security reviews are part of every release.</p>
+      <p>I started Clearward because AI coding tools are making it easy for anyone to ship a real product, and the same handful of security mistakes keep showing up. Scans and audits are automated so you get results fast, and every code fix is done and reviewed by me personally.</p>
+      <div class="facts">
+        <div>~7 years · full stack (Java, Python, React, Node)</div>
+        <div>Banking &amp; fintech engineering background</div>
+        <div>MS Software Engineering, CSU Fullerton</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <details><summary>Do you test anything without my permission?</summary><p>No. The free check only looks at what any visitor's browser already downloads: your public pages and JavaScript. Deeper testing like database rules, logins and API routes happens only after you confirm the scope in writing.</p></details>
+    <details><summary>What do you do with keys you find?</summary><p>Nothing. We never use, test or store a key. Reports always mask secrets, showing only the first and last few characters, and we'll help you rotate anything exposed.</p></details>
+    <details><summary>My app is small. Is this worth it?</summary><p>If it has user accounts, payments or calls an AI API, yes. One leaked OpenAI or Stripe key can cost more than the audit within a day.</p></details>
+    <details><summary>Which stacks do you cover?</summary><p>Apps built with Lovable, Bolt, Cursor, v0, Replit and Windsurf, typically React, Next.js or Vite on the frontend with Supabase, Firebase, Node or Python behind it.</p></details>
+    <details><summary>What if you find nothing?</summary><p>Then you get a report that says so, with what we checked. That's useful proof for customers, investors and app reviews.</p></details>
+  </div>
+</section>
+
+<div class="wrap">
+  <div class="final" id="free-check">
+    <h2>Find out in 30 seconds</h2>
+    <p class="sub">Run the free scan on your app. If it finds something, the Full Audit checks everything the scan can't see.</p>
+    <a class="btn" href="#scan">Scan my app free</a>
+  </div>
+  <footer>
+    <span>© 2026 Clearward</span>
+    <span><a href="mailto:CONTACT_EMAIL">CONTACT_EMAIL</a></span>
+  </footer>
+</div>
+
+<script>
+  // Payment links are added tomorrow. Until then, plan buttons open an email.
+  const PAYMENT_LINKS = {
+    "quick-scan": "",
+    "full-audit": "",
+        "monthly-watch": ""
+  };
+  document.querySelectorAll("[data-plan]").forEach(b => {
+    const plan = b.dataset.plan;
+    if (plan === "audit-fix") {
+      b.href = "mailto:CONTACT_EMAIL?subject=" + encodeURIComponent("Audit + Fix quote") +
+        "&body=" + encodeURIComponent("App URL:\nBuilt with (Lovable/Bolt/Cursor/...):\nWhat you need fixed (or attach your Clearward report):\n");
+      return;
+    }
+    const link = PAYMENT_LINKS[plan];
+    b.href = link || ("mailto:CONTACT_EMAIL?subject=" + encodeURIComponent("Clearward: " + b.textContent.replace("Buy ","").replace("Start ","")));
+  });
+
+  // ---------- free scan ----------
+  const $ = id => document.getElementById(id);
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const SEV = {Critical:"c", High:"h", Medium:"m", Low:"", Info:""};
+  let lastUrl = "";
+
+  function countsHtml(c){
+    return '<div class="counts">' + ["Critical","High","Medium","Low"].map(k =>
+      `<div class="count ${SEV[k]}"><b>${c[k]||0}</b><span>${k}</span></div>`).join("") + "</div>";
+  }
+
+  function render(d){
+    const c = d.counts || {};
+    const serious = (c.Critical||0) + (c.High||0);
+    let h = `<p class="msg">Results for <b>${esc(d.domain)}</b>${d.timed_out ? " (partial: large site, scan time limit reached)" : ""}</p>` + countsHtml(c);
+    if (d.verified) {
+      h += '<ul class="issues">' + (d.findings.length ? d.findings.map(f =>
+        `<li><span class="sev ${SEV[f.severity]}">${esc(f.severity)}</span><span>${esc(f.title)}
+          <span class="where">${esc(f.where)} · ${esc(f.evidence)}</span>
+          <span class="fix">${esc(f.fix)}</span></span></li>`).join("") : "<li>No issues found in your public code.</li>") + "</ul>";
+    } else {
+      h += '<ul class="issues">' + (d.categories.length ? d.categories.map(f =>
+        `<li><span class="sev ${SEV[f.severity]}">${esc(f.severity)}</span><span>${esc(f.issue)}</span></li>`).join("") : "<li>No issues found in your public code.</li>") + "</ul>";
+      h += `<div class="verify"><b>See exact locations and fixes</b>
+        <p class="msg">Prove you own ${esc(d.domain)}: add this tag inside your homepage's &lt;head&gt;, deploy, then click Verify.</p>
+        <code>${esc(d.verify.meta_tag)}</code>
+        <p class="msg">Or put <b>${esc(d.verify.token)}</b> in a file at <b>${esc(d.verify.file)}</b>.</p>
+        <button class="btn ghost" id="verifybtn" type="button" style="margin-top:8px">Verify &amp; show details</button></div>`;
+    }
+    h += serious
+      ? `<p class="msg" style="margin-top:18px">Serious issues found. The scan only sees public code. A <a href="#pricing">Full Audit</a> also checks database rules, access control and API routes.</p>`
+      : `<p class="msg" style="margin-top:18px">Your public code looks clean. Most serious problems hide behind the login, which the <a href="#pricing">Full Audit</a> covers.</p>`;
+    $("scan-result").innerHTML = h;
+    const vb = $("verifybtn"); if (vb) vb.onclick = () => runScan(lastUrl, true);
+  }
+
+  async function runScan(url, verify){
+    lastUrl = url;
+    $("scanbtn").disabled = true;
+    $("scan-result").innerHTML = `<p class="msg"><span class="spinner"></span>${verify ? "Checking verification and scanning" : "Scanning"} ${esc(url)}… this takes up to a minute.</p>`;
+    try {
+      const r = await fetch("/api/scan?url=" + encodeURIComponent(url) + (verify ? "&verify=1" : ""));
+      const d = await r.json();
+      if (!r.ok) {
+        let h = `<p class="msg err">${esc(d.error || "Scan failed.")}</p>`;
+        if (d.verify) h += `<div class="verify"><code>${esc(d.verify.meta_tag)}</code><button class="btn ghost" id="verifybtn" type="button">Try again</button></div>`;
+        $("scan-result").innerHTML = h;
+        const vb = $("verifybtn"); if (vb) vb.onclick = () => runScan(lastUrl, true);
+      } else render(d);
+    } catch (e) {
+      $("scan-result").innerHTML = '<p class="msg err">Could not reach the scanner. Try again in a moment.</p>';
+    } finally { $("scanbtn").disabled = false; }
+  }
+
+  $("scanform").addEventListener("submit", e => { e.preventDefault(); const u = $("scanurl").value.trim(); if (u) runScan(u, false); });
+</script>
+</body>
+</html>
