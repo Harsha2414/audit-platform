@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 from . import config, contract_check, reviewer, specialists
-from .budget import Budget, BudgetExceeded
+from .budget import AgentLimitExceeded, Budget, BudgetExceeded
 from .llm import LLMError
 from .state import AuditState
 
@@ -189,6 +189,12 @@ def run(A, args):
                     try:
                         reviewer.review(out.items, ctx)
                         reviewed = True
+                    except AgentLimitExceeded as e:
+                        # Keep the verdicts made so far; the rest stay unreviewed, so the audit is incomplete.
+                        reviewed = True
+                        n = sum(1 for f in out.items if not f.get("verdict"))
+                        log.append(f"review: stopped at the Reviewer's token limit, {n} finding(s) not reviewed")
+                        st.decision(f"reviewer hit its token limit ({e}); {n} finding(s) left for a human")
                     except LLMError as e:
                         log.append(f"review: failed ({e})")
                     finally:

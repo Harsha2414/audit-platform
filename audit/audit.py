@@ -393,6 +393,10 @@ def engine_deps(repo, out, log):
 CREATE_TABLE_RE = re.compile(r"create\s+table\s+(?:if\s+not\s+exists\s+)?(?:\"?(\w+)\"?\.)?\"?(\w+)\"?", re.I)
 ENABLE_RLS_RE = re.compile(r"alter\s+table\s+(?:only\s+)?(?:\"?(\w+)\"?\.)?\"?(\w+)\"?\s+enable\s+row\s+level\s+security", re.I)
 DISABLE_RLS_RE = re.compile(r"alter\s+table\s+(?:only\s+)?(?:\"?(\w+)\"?\.)?\"?(\w+)\"?\s+disable\s+row\s+level\s+security", re.I)
+POLICY_FN_RE = re.compile(r"\b((?!auth\.)[a-z_][\w]*(?:\.[a-z_]\w*)?)\s*\(", re.I)
+SQL_BUILTINS = {"exists", "select", "coalesce", "now", "lower", "upper", "in", "any", "array", "current_setting",
+                "nullif", "length", "and", "or", "not", "using", "check", "with", "cast", "trim", "count", "uid",
+                "role", "jwt", "split_part", "storage", "foldername", "extension", "filename"}
 POLICY_RE = re.compile(r"create\s+policy\s+(\"[^\"]+\"|\w+)\s+on\s+(?:\"?(\w+)\"?\.)?\"?(\w+)\"?(.*?);", re.I | re.S)
 
 
@@ -427,11 +431,28 @@ def check_supabase(repo, out, log):
             op = next((o for o in ("select", "insert", "update", "delete", "all") if re.search(rf"\bfor\s+{o}\b", body)), "all")
             open_using = re.search(r"using\s*\(\s*true\s*\)", body)
             open_check = re.search(r"with\s+check\s*\(\s*true\s*\)", body)
-            role_only = ("auth.role()" in body or "to authenticated" in body) and "auth.uid()" not in body and "auth.jwt()" not in body
+            roles = re.search(r"\bto\s+([\w\s,]+?)\s+(?:using|with)\b", body)
+            signed_in_only = bool(roles) and set(r.strip() for r in roles.group(1).split(",")) <= {"authenticated"}
+            # Access decided by a helper function (is_member(id), is_admin(), can_see_space(...)): the scanner
+            # can't judge it; the Database agent reads the function. Flagging these as "no ownership check" was
+            # most of the noise on the first real repo.
+            helpers = {h for h in POLICY_FN_RE.findall(body) if h.split(".")[-1] not in SQL_BUILTINS}
+            # exists (select ... from other_table ...) hands the decision to that table's own RLS policy
+            delegated = bool(re.search(r"\bexists\s*\(\s*select\b[^;]*?\bfrom\s+[\w.\"]+", body))
+            role_only = (("auth.role()" in body or "to authenticated" in body) and "auth.uid()" not in body
+                         and "auth.jwt()" not in body and not helpers and not delegated)
+            who = "any signed-in user" if signed_in_only else "anyone"
             if (open_using or open_check) and op in ("insert", "update", "delete", "all"):
-                out.add("Critical", "Database", f"Policy '{name}' lets anyone {op} rows in '{table}'", rel(repo, path), ln,
+                out.add("High" if signed_in_only else "Critical", "Database",
+                        f"Policy '{name}' lets {who} {op} rows in '{table}'", rel(repo, path), ln,
                         "using (true)" if open_using else "with check (true)",
                         "Restrict the policy to the row owner, e.g. using (auth.uid() = user_id) with check (auth.uid() = user_id).")
+            elif open_using and op == "select" and signed_in_only:
+                out.add("Medium", "Database", f"Policy '{name}': every signed-in user can read every row in '{table}'",
+                        rel(repo, path), ln, "to authenticated using (true)",
+                        "Fine for data meant for all members (a directory, a shared feed). If rows are private to a "
+                        "user, team or organisation, limit them, e.g. using (auth.uid() = user_id).",
+                        confidence="needs review")
             elif open_using and op == "select":
                 out.add("High", "Database", f"Policy '{name}' makes every row in '{table}' publicly readable", rel(repo, path), ln,
                         "using (true)", "Fine only for truly public data (e.g. published posts). Otherwise limit to auth.uid() = user_id.",

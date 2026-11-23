@@ -53,6 +53,11 @@ class Fake(BaseHTTPRequestHandler):
         turn = sum(1 for a, _ in FAKE["calls"] if a == agent)
         usage = {"input_tokens": 800, "output_tokens": 150}
         plan = FAKE["plan"].get(agent, "finish")
+        if agent == "reviewer" and plan == "over_own_limit":
+            usage = {"input_tokens": 800, "output_tokens": 450_000}  # $9: over its 400k tokens, under the $25 cap
+        if agent != "reviewer" and plan == "over_own_limit":
+            usage = {"input_tokens": 800, "output_tokens": 300_000}  # $6: over a specialist's 250k, under the cap
+            return self.reply([tool(turn, "get_findings", {})], usage)
         if agent == "reviewer":
             user = body["messages"][0]["content"]
             user = user if isinstance(user, str) else "".join(c.get("text", "") for c in user)
@@ -159,13 +164,31 @@ class Specialists(unittest.TestCase):
         self.assertEqual(state["specialists"]["access_control"]["status"], "max_turns")
         self.assertTrue(any("access_control" in x for x in state["incomplete_reasons"]))
         self.assertIn("Incomplete, not for delivery", _read(d, "report.md"))
-        self.assertLessEqual(sum(1 for a, _ in FAKE["calls"] if a == "access_control"), 30)
+        sys.path.insert(0, HERE)
+        from harness import config
+        cap = config.load_agents(os.path.join(HERE, "agents.yaml"))["agents"]["access_control"].get("max_turns", 30)
+        self.assertEqual(sum(1 for a, _ in FAKE["calls"] if a == "access_control"), cap)  # stopped exactly at its cap
 
     def test_agent_without_summary_makes_the_audit_incomplete(self):
         r, state, findings, d = self.run_audit({"database": "prose"})
         self.assertEqual(r.returncode, 2, r.stderr[-3000:])
         self.assertEqual(state["specialists"]["database"]["status"], "no_summary")
         self.assertTrue(any("database" in x for x in state["incomplete_reasons"]))
+
+    def test_reviewer_over_its_own_limit_leaves_findings_for_a_human_not_a_stopped_audit(self):
+        r, state, findings, d = self.run_audit({"database": "work", "reviewer": "over_own_limit"})
+        self.assertEqual(r.returncode, 2, r.stderr[-3000:])  # incomplete, not stopped (3)
+        self.assertEqual(state["status"], "incomplete")
+        self.assertTrue(findings, "findings must be kept")
+        self.assertTrue(any("without a verdict" in x for x in state["incomplete_reasons"]))
+        self.assertIn("review", state["steps_done"])
+
+    def test_specialist_over_its_own_limit_keeps_its_progress_and_audit_goes_on(self):
+        r, state, findings, d = self.run_audit({"database": "over_own_limit"})
+        self.assertEqual(r.returncode, 2, r.stderr[-3000:])
+        rec = state["specialists"]["database"]
+        self.assertEqual((rec["status"], rec["turns"]), ("token_limit", 1))
+        self.assertEqual(state["specialists"]["access_control"]["status"], "finished")  # the next agent still ran
 
     def test_budget_stop_then_resume_does_not_rerun_finished_agents(self):
         r, state, _, d = self.run_audit({"access_control": "expensive"})

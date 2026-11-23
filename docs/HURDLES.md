@@ -6,6 +6,23 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-23 · Budgets from the design were guesses; a real repo ran them out
+- **Problem:** on Den (11 migrations, 32 tables) the Database agent hit its 80k token limit at turn 24, just before finishing; the Reviewer used 85k of 100k for 51 findings.
+- **Cause:** the design's per-agent budgets were set before any real run; the test app has 1 migration.
+- **Fix:** sized from the real run (database 250k / 50 turns, access_control 200k / 50 turns, reviewer 400k). The audit's $ cap ($25) stays the hard stop. Revisit after every 10 audits.
+
+## 2026-11-23 · The Reviewer running out would have stopped the whole audit
+- **Cause:** the Reviewer's own token limit raised the same error as the audit-wide $ cap.
+- **Fix:** the runner catches the agent's own limit, keeps the verdicts made so far, and leaves the rest unreviewed, so the audit is incomplete and a human finishes. Test added (fails without the fix).
+
+## 2026-11-23 · Scanner noise on a real Supabase app
+- **Problem:** half of Den's 51 findings were the scanner misreading normal policies: `to authenticated using (true)` reported as "publicly readable", `is_member(id)` / `exists (select … from posts …)` reported as "no ownership check". A human would have had 10 wrong High "needs review" items.
+- **Fix:** signed-in-only reads are Medium ("every signed-in user can read every row"), writes High instead of Critical; policies that use a helper function or an `exists(...)` subquery are left to the Database agent, which reads the function. Den: 28 High → 0 High + 11 Medium. Three safe look-alikes added to fixture-badapp.
+- **Lesson:** fixtures written by us are cleaner than real apps. Every real run should add its false alarms to a fixture.
+
+## 2026-11-23 · Cut-off agents reported "0 tool calls"
+- **Cause:** the counts lived in the loop that was interrupted. **Fix:** the agent loop attaches turns and tool calls to the error.
+
 ## 2026-11-23 · The eval's one miss was our tool, not the AI
 - **Problem:** first real eval found 7/8; the public invoice-PDF bucket was "missed".
 - **Cause:** the agent did find it. `add_finding` treated any finding in the same file and category within 3 lines as a duplicate, so the bucket (line 52) was merged into the unrelated `delete_account` finding (line 50). The agent wrote this in its `not_checked` list.

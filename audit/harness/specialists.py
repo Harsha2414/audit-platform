@@ -91,11 +91,13 @@ def run(name, A, repo, st, budget, agents_cfg):
         res = llm.run_agent(name, cfg["model"], system, user, box, budget, st,
                             max_turns=int(cfg.get("max_turns", 30)), max_tokens=int(cfg.get("max_tokens", 8000)))
     except AgentLimitExceeded as e:
-        rec.update(status="token_limit", summary=f"stopped: {e}")
+        rec.update(status="token_limit", summary=f"stopped: {e}", turns=getattr(e, "turns", 0),
+                   tool_calls=getattr(e, "tool_calls", 0))
         st.decision(f"{name}: stopped at its token limit; its area is only partly checked")
         return _save(st, name, rec)
     except llm.LLMError as e:
-        rec.update(status="api_failed", summary=f"API failed: {e}")
+        rec.update(status="api_failed", summary=f"API failed: {e}", turns=getattr(e, "turns", 0),
+                   tool_calls=getattr(e, "tool_calls", 0))
         return _save(st, name, rec)
     rec.update(turns=res["turns"], tool_calls=res["tool_calls"])
     if res["stopped"]:

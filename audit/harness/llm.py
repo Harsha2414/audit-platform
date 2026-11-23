@@ -99,8 +99,20 @@ def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, 
         raise LLMError("ANTHROPIC_API_KEY not set")
     messages = [{"role": "user", "content": user}]
     tools = api_tools(toolbox.allowed)
+    progress = {"turns": 0, "tool_calls": 0}
+    try:
+        return _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, max_turns, max_tokens,
+                           timeout, key, progress, ToolError)
+    except (BudgetExceeded, LLMError) as e:
+        e.turns, e.tool_calls = progress["turns"], progress["tool_calls"]  # so a cut-off agent's work is still counted
+        raise
+
+
+def _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, max_turns, max_tokens, timeout, key,
+                progress, ToolError):
     calls = 0
     for turn in range(1, max_turns + 1):
+        progress["turns"] = turn
         budget.check_before_call()
         _cache_last(messages)
         body = {"model": model, "max_tokens": max_tokens, "tools": tools, "messages": messages,
@@ -135,6 +147,7 @@ def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, 
         results = []
         for u in uses:
             calls += 1
+            progress["tool_calls"] = calls
             try:
                 out, err = toolbox.call(u.get("name"), u.get("input") or {}), False
             except ToolError as e:
