@@ -41,7 +41,8 @@ What exists in the code **today**. The target design (v5), most of it not built 
 - Harness mode (`--scope`, `harness/runner.py`): client contract, state in `audits/<id>/`, Reviewer agent with code rules, budget cap, done check in code. See audit/README.md.
 - Tool layer `clearward-tools` (`harness/toolbox.py`): the only way agents read client code or touch findings. Read-only, confined to the repo copy, masked, per-agent tool lists from `agents.yaml`, evidence-checked `add_finding`, no deletes, every call traced. Used in-process by `harness/llm.run_agent` and over stdio by `mcp_server.py`.
 - Agents (`harness/specialists.py`, `triage.py`, `reviewer.py`, `report_writer.py`; instructions in `agents/`): Database, Access control and Payments + AI run after the scanners, then Triage, the Reviewer (read-only code tools) and the Report Writer. Specialists investigate through clearward-tools, and must finish with a summary. Measured by `evals/run_evals.py` against answer keys in `evals/`.
-- Tests: `tests/run_tests.py` runs against `fixtures/` (planted fake keys and bad patterns); `tests/test_harness.py` (harness, fake API); `tests/test_tools.py` (every tool wall); `tests/test_agents.py` (specialists, fake API).
+- Audit + Fix (`--fix`, `harness/fixer.py`, `harness/sandbox.py`): fixes one approved finding in a work copy; client code runs only in a locked-down Docker container; pass = finding gone + tests pass + independent fix reviewer approves; max 3 attempts; output is a patch for a human.
+- Tests: `tests/run_tests.py` runs against `fixtures/` (planted fake keys and bad patterns); `tests/test_harness.py` (harness, fake API); `tests/test_tools.py` (every tool wall); `tests/test_agents.py` (agents, fake API); `tests/test_fix.py` (sandbox and Fix agent).
 
 ## Data and secrets
 - Found secrets are never used or tested, and are masked everywhere (terminal, JSON, reports, logs, AI prompts).

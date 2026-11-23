@@ -98,7 +98,7 @@ def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, 
     if not key:
         raise LLMError("ANTHROPIC_API_KEY not set")
     messages = [{"role": "user", "content": user}]
-    tools = api_tools(toolbox.allowed)
+    tools = toolbox.tool_defs() if hasattr(toolbox, "tool_defs") else api_tools(toolbox.allowed)
     progress = {"turns": 0, "tool_calls": 0}
     try:
         return _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, max_turns, max_tokens,

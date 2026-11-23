@@ -11,8 +11,11 @@ The Reviewer runs with `read_excerpt` and `find_references` so it can follow hel
 ## 2026-11-23: Report Writer output is checked, and optional
 The Report Writer sees only approved findings (confirmed/likely). Fix prompts for other ids are dropped; a summary or action list that names another finding is rejected and the standard report is used. Its failure is a recorded gap, not an incomplete audit, because the standard report is complete without it.
 
-## 2026-11-23: The Fix agent waits for the sandbox
-It edits code and runs the client's tests, so it is built together with the isolated workspace and network allow-list (design step 5), never on the operator's Mac directly.
+## 2026-11-23: Client code runs only in the Docker sandbox, with no network
+The Fix agent's test runs use `--network none`. The only networked step is downloading dependencies, with install scripts off (npm `--ignore-scripts`, pip wheels only), so no package or client code executes while the network is on. A full network allow-list proxy is not needed for this and is left for when audits move to the cloud.
+
+## 2026-11-23: A fix passes only on outside checks, and a human applies it
+Pass = non-empty diff without secrets, the scanner no longer reproduces the finding, tests/build still pass (if they passed before), and an independent fix reviewer approves. 3 attempts, each from the original code. Output is a patch; nothing is pushed, and the Fix agent can't touch tests, CI, lockfiles, manifests, `.env` files or existing migrations.
 
 ## 2026-11-23: Specialists run one after another for now
 The design says specialists run in parallel. Step 3 runs them in sequence (database, then access_control) because the audit state isn't thread-safe yet and two agents is little time to save. Parallel runs come with the queue/worker work (separate processes, the findings store is already file-locked).

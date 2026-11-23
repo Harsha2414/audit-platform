@@ -6,6 +6,16 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-23 · A failed fix attempt poisoned the next one
+- **Problem:** in tests, attempt 1 broke the build; attempt 2 couldn't find the code it wanted to change because attempt 1's broken edit was still there.
+- **Fix:** every attempt starts from the original code (`git reset --hard` + `git clean` in the work copy, installed dependencies kept); the agent is told its previous change was undone and why.
+
+## 2026-11-23 · Fix safeguards that no test guarded
+- "Install with scripts off" was only tested for projects without a lockfile (`npm install`), not `npm ci`; "the finding must stop reproducing" had no test where tests and the reviewer passed but the hole was still there. Both added; found by removing each safeguard on purpose.
+
+## 2026-11-23 · No Docker daemon in the cloud workspace
+- The sandbox can't run here, so tests use a fake runner that records the exact `docker run` arguments (network, capabilities, mounts, user), and a real-Docker test runs on the operator's Mac (skipped where Docker isn't running).
+
 ## 2026-11-23 · Semgrep evidence said "requires login"
 - **Problem:** found while reading a test's output: every Semgrep finding's evidence was the text `requires login`, so the Reviewer saw no code in it.
 - **Cause:** Semgrep OSS replaces the matched lines with that placeholder unless you're logged in to Semgrep.

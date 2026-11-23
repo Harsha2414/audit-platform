@@ -4,6 +4,24 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 
 ---
 
+## 2026-11-23 · Steps 5–6: sandbox and Fix agent (branch `feat/step5-fix-agent`)
+The last agent in the design. It changes code and runs the client's tests, so it comes with the walls (design step 5) and follows the Audit + Fix loop exactly (design §8).
+
+```bash
+python3 audit.py --build-sandbox     # once: builds the Docker image (audit/sandbox/Dockerfile)
+python3 audit.py --fix F007 --audit-id acme-1 --audits-dir ~/audits-private --scope scope.yaml --approved-by "Name"
+```
+
+| Piece | File | What it guarantees |
+|---|---|---|
+| Sandbox | `audit/harness/sandbox.py`, `audit/sandbox/Dockerfile` | Client code runs only in a container: no network, all capabilities dropped, no-new-privileges, read-only system, non-root user, CPU/memory/process limits, only the work copy mounted, hard timeout, output masked. Dependencies install with scripts off (npm `--ignore-scripts`, pip wheels only). Only allow-listed commands, parsed without a shell. |
+| Fix agent + tools | `audit/harness/fixer.py`, `audit/agents/fix.md` | Works on a copy (own git baseline), never the client repo. `edit_file` / `create_file` refuse tests, CI, `.env`, lockfiles, manifests and paths outside the copy; existing migrations can't be edited (new migration instead). |
+| Pass condition (outside the agent) | `fixer.run_fix` | Non-empty diff without secrets **and** the scanner check no longer reproduces (scanner findings) **and** tests/build pass if they passed before **and** an independent fix reviewer (`agents/fix_reviewer.md`) approves the diff. Max 3 attempts, each from the original code; then "needs human". |
+| Preconditions | `fixer.run_fix` | Contract `fix_allowed: true`, `--approved-by` a named person, Reviewer-approved finding, not a dependency upgrade, Docker running. Refused before any AI call otherwise. Each fix has its own $ cap (`fix_budget_usd`, default $5). |
+| Output | `audits/<id>/fixes/<F>/fix.patch`, `fix.md` | A patch and a write-up for a human to apply on a branch and open a PR. Nothing is pushed. |
+
+Tests: `audit/tests/test_fix.py`, 16 (walls, command allow-list, Docker flags, masking, fix loop: good fix, broken tests then a good fix, 3 failures → human, reviewer rejection, secret in diff, scanner finding must stop reproducing, preconditions) + a real-Docker test (no network, non-root, read-only) that runs where Docker is running. 18 safeguards removed on purpose, each failed a test (after 2 tests were added). `--check` reports Docker and the sandbox image.
+
 ## 2026-11-23 · Step 4: all remaining audit agents (branch `feat/step4-agents`)
 The operator decided to build every agent first and test them together on real apps afterwards.
 
