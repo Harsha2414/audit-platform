@@ -299,16 +299,30 @@ def _osv_severity(v):
     return "Medium"
 
 
+RUN_GAPS = []  # coverage gaps discovered while running (added to the report's Coverage gaps)
+
+
+def _osv_no_packages(output):
+    """osv-scanner says this when the repo has no lockfiles/manifests with packages: not a failure."""
+    return "No package sources found" in output
+
+
 def engine_deps(repo, out, log):
     if have("osv-scanner") and not OFFLINE:
         code, so, err = run(["osv-scanner", "scan", "source", "-r", "--format", "json", repo], timeout=300)
-        if not so.strip():
+        if not so.strip() and not _osv_no_packages(so + err):
             code, so, err = run(["osv-scanner", "--format", "json", "-r", repo])
+        if _osv_no_packages(so + err):
+            log.append("osv-scanner: no dependencies found (no lockfiles or package manifests with packages)")
+            return
         try:
             data = json.loads(so)
         except json.JSONDecodeError:
             data = None
-            log.append("osv-scanner: could not reach the vulnerability database, falling back to npm audit")
+            detail = next((l.strip() for l in (err or so).splitlines()[::-1] if l.strip()), f"exit {code}")
+            log.append(f"osv-scanner: failed ({detail[:120]}), falling back to npm audit")
+            RUN_GAPS.append("osv-scanner failed, so dependencies were only checked with npm audit "
+                            "(package-lock.json only; other ecosystems not checked)")
         if data is not None and not OFFLINE:
             n = 0
             for res in data.get("results", []):
@@ -443,9 +457,14 @@ def check_firebase(repo, out, log):
 AUTH_RE = re.compile(r"getServerSession|getSession|auth\(\)|currentUser|getAuth|requireAuth|isAuthenticated|verifyToken|"
                      r"jwt\.verify|jwtVerify|getUser\(|supabase\.auth|withAuth|authenticate|clerk|lucia|"
                      r"verifyIdToken|requireUser|ensureAuth|passport\.authenticate|req\.user|ctx\.user|"
-                     r"authorization|x-api-key|CRON_SECRET|validateRequest", re.I)
+                     r"authorization|x-api-key|CRON_SECRET|validateRequest|"
+                     # Python: Flask-Login, FastAPI dependencies, Django/DRF, JWT helpers
+                     r"login_required|is_authenticated|get_current_user|current_active_user|Depends\(\s*\w*(?:auth|user|token)\w*|request\.user|permission_classes|HTTPBearer|"
+                     r"OAuth2PasswordBearer|Security\(|jwt\.decode|verify_token|token_required|auth_required", re.I)
 AI_RE = re.compile(r"from\s+['\"](openai|@anthropic-ai/sdk|@google/generative-ai|@google/genai|ai|@ai-sdk/[\w-]+|groq-sdk|replicate)['\"]"
-                   r"|require\(['\"](openai|@anthropic-ai/sdk)['\"]\)|api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis", re.I)
+                   r"|require\(['\"](openai|@anthropic-ai/sdk)['\"]\)|api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis"
+                   r"|^\s*(?:from|import)\s+(?:openai|anthropic|google\.generativeai|google\.genai|groq|replicate|litellm|mistralai|cohere)\b"
+                   r"|^\s*from\s+google\s+import\s+genai\b", re.I | re.M)
 RATELIMIT_RE = re.compile(r"ratelimit|rateLimit|rate_limit|@upstash/ratelimit|limiter|throttle|slowDown", re.I)
 METHODS_RE = re.compile(r"export\s+(?:async\s+)?(?:function|const)\s+(GET|POST|PUT|PATCH|DELETE)\b")
 EXPRESS_RE = re.compile(r"\b(?:app|router|server|api)\.(get|post|put|patch|delete)\(\s*['\"`]([^'\"`]+)['\"`]\s*,([^\n]*)", re.I)
@@ -466,6 +485,121 @@ def _route_path_next(repo, path):
     return None
 
 
+# Python routes ---------------------------------------------------------------
+# Flask:   @app.route("/x", methods=["POST"])      FastAPI / Flask 2: @app.get("/x"), @router.post("/x")
+PY_ROUTE_RE = re.compile(r"^[ \t]*@(\w+)\.route\(\s*[rbuf]*['\"]([^'\"]*)['\"]([^\n]*)", re.M)
+PY_VERB_RE = re.compile(r"^[ \t]*@(\w+)\.(get|post|put|patch|delete|api_route)\(\s*[rbuf]*['\"](/[^'\"]*)['\"]", re.M)
+PY_PREFIX_RE = re.compile(r"^(\w+)\s*=\s*(?:\w+\.)?(?:APIRouter|Blueprint)\(([^\n]*)", re.M)
+DJANGO_PATH_RE = re.compile(r"\b(?:re_)?path\(\s*[rbuf]*['\"]([^'\"]*)['\"]\s*,\s*([^,)\n]+(?:\([^)\n]*\))?)")
+PY_AI_CALL_RE = re.compile(r"openai|anthropic|genai|groq|replicate|litellm|mistral|cohere|completions|"
+                           r"messages\.create|generate_content|\bclient\.|\bllm\b", re.I)
+PY_DEF_RE = re.compile(r"^([ \t]*)(?:async\s+)?(?:def|class)\s+\w+", re.M)
+
+
+def _py_block(text, start):
+    """Source of the decorated def/class that follows `start` (decorators included), up to where its body ends."""
+    m = PY_DEF_RE.search(text, start)
+    if not m:
+        return text[start:start + 2000]
+    indent, end = len(m.group(1).expandtabs()), len(text)
+    pos = text.find("\n", m.end())
+    while 0 <= pos < len(text):
+        nxt = text.find("\n", pos + 1)
+        line = text[pos + 1: nxt if nxt != -1 else len(text)]
+        if line.strip() and not line.lstrip().startswith("#") and len(line) - len(line.lstrip()) <= indent \
+                and not line.lstrip().startswith(")"):
+            end = pos
+            break
+        pos = nxt
+    return text[start:end]
+
+
+def _py_def_index(repo):
+    """{name: (file, line, block)} for every top-level-ish def/class in the repo's Python files (for Django views)."""
+    idx = {}
+    for path in walk(repo, exts={".py"}):
+        text = read(path)
+        for m in re.finditer(r"^[ \t]*(?:async\s+)?(?:def|class)\s+(\w+)", text, re.M):
+            # include decorators directly above the def/class
+            s = m.start()
+            while True:
+                prev = text.rfind("\n", 0, max(s - 1, 0))
+                pline = text[prev + 1:s - 1] if s > 0 else ""
+                if s > 0 and pline.lstrip().startswith("@"):
+                    s = prev + 1
+                else:
+                    break
+            idx.setdefault(m.group(1), (rel(repo, path), line_of(text, m.start()), _py_block(text, s)))
+    return idx
+
+
+def _py_methods(block, default):
+    found = {v.upper() for v in re.findall(r"methods\s*=\s*\[([^\]]*)\]", block) for v in re.findall(r"\w+", v)}
+    found |= {v.upper() for v in re.findall(r"def\s+(get|post|put|patch|delete)\s*\(", block)}
+    found |= {v.upper() for v in re.findall(r"request\.method\s*==\s*['\"](\w+)['\"]", block)}
+    found |= {v.upper() for v in re.findall(r"@require_(GET|POST)\b", block)}
+    found |= {v.upper() for v in re.findall(r"def\s+do_(GET|POST|PUT|PATCH|DELETE)\b", block)}
+    return sorted(found) or default
+
+
+def _python_routes(repo, path, text, vercel_root):
+    """Routes declared in one Python file. Each route's `inline` is the handler's own source, so the auth check is
+    per handler (one protected route does not cover its neighbours)."""
+    r_file, routes = rel(repo, path), []
+    prefixes = {}
+    for m in PY_PREFIX_RE.finditer(text):
+        p = re.search(r"(?:url_)?prefix\s*=\s*['\"]([^'\"]*)['\"]", m.group(2))
+        if p:
+            prefixes[m.group(1)] = p.group(1).rstrip("/")
+
+    # Vercel Python function: api/<name>.py next to vercel.json (files starting with _ are not routes)
+    rp = r_file.replace(os.sep, "/")
+    vm = re.match(r"(?:(.*)/)?api/((?:[^/]+/)*[^_/][^/]*)\.py$", rp)
+    if vm and (vercel_root(vm.group(1) or "") or re.search(r"^class\s+handler\b", text, re.M)):
+        route = "/api/" + re.sub(r"(^|/)index$", "", vm.group(2))
+        routes.append({"route": route.rstrip("/") or "/api", "methods": _py_methods(text, ["handler"]),
+                       "file": r_file, "line": 1, "text": text, "inline": text, "py": True})
+
+    for m in PY_ROUTE_RE.finditer(text):
+        block = _py_block(text, m.start())
+        mm = re.search(r"methods\s*=\s*[\[(]([^\])]*)[\])]", m.group(3))
+        methods = sorted({v.upper() for v in re.findall(r"\w+", mm.group(1))}) if mm else ["GET"]
+        routes.append({"route": prefixes.get(m.group(1), "") + m.group(2), "methods": methods, "file": r_file,
+                       "line": line_of(text, m.start()), "text": text, "inline": block, "py": True})
+    for m in PY_VERB_RE.finditer(text):
+        block = _py_block(text, m.start())
+        verb = m.group(2).upper()
+        methods = _py_methods(m.group(0) + block[:300], ["ANY"]) if verb == "API_ROUTE" else [verb]
+        routes.append({"route": prefixes.get(m.group(1), "") + m.group(3), "methods": methods, "file": r_file,
+                       "line": line_of(text, m.start()), "text": text, "inline": block, "py": True})
+    return routes
+
+
+def _django_routes(repo, path, text, def_index):
+    routes = []
+    for m in DJANGO_PATH_RE.finditer(text):
+        view = m.group(2).strip()
+        if view.startswith("include("):
+            continue
+        name = re.sub(r"\.as_view\(.*$", "", view)
+        name = re.sub(r"^.*\(", "", name).split(".")[-1].strip()  # login_required(views.x) -> x
+        file, line, block = def_index.get(name, (rel(repo, path), line_of(text, m.start()), ""))
+        route = "/" + m.group(1).lstrip("^").rstrip("$")
+        routes.append({"route": route, "methods": _py_methods(block, ["handler"]), "file": file, "line": line,
+                       "text": block or text, "inline": view + "\n" + block, "py": True})
+    return routes
+
+
+def _python_global_auth(repo):
+    """Django/DRF project-wide auth: DEFAULT_PERMISSION_CLASSES with IsAuthenticated, or LoginRequiredMiddleware."""
+    for path in walk(repo, exts={".py"}):
+        if re.search(r"settings", os.path.basename(path)) or "/settings/" in path.replace(os.sep, "/"):
+            t = read(path)
+            if re.search(r"DEFAULT_PERMISSION_CLASSES[^\]]*IsAuthenticated", t, re.S) or "LoginRequiredMiddleware" in t:
+                return True
+    return False
+
+
 def check_routes(repo, out, log):
     routes = []
     middleware = ""
@@ -473,9 +607,18 @@ def check_routes(repo, out, log):
         if os.path.exists(os.path.join(repo, mw)):
             middleware = read(os.path.join(repo, mw))
     mw_protects_api = bool(middleware and AUTH_RE.search(middleware) and re.search(r"/api", middleware))
+    py_global_auth = _python_global_auth(repo)
+    py_defs = None
+    vercel_root = lambda d: os.path.exists(os.path.join(repo, d, "vercel.json"))  # noqa: E731
 
     for path in walk(repo, exts=CODE_EXT):
         text = read(path)
+        if path.endswith(".py"):
+            routes += _python_routes(repo, path, text, vercel_root)
+            if os.path.basename(path) == "urls.py" and DJANGO_PATH_RE.search(text):
+                py_defs = py_defs if py_defs is not None else _py_def_index(repo)
+                routes += [dict(r, global_auth=py_global_auth) for r in _django_routes(repo, path, text, py_defs)]
+            continue  # Express/Next patterns below are JS-only (and would misread requests.get(...) etc.)
         rp = _route_path_next(repo, path)
         if rp:
             methods = METHODS_RE.findall(text) or (["handler"] if "pages/api" in rel(repo, path) or rp.startswith("edge") else [])
@@ -487,7 +630,7 @@ def check_routes(repo, out, log):
     for r in routes:
         text, method_set = r["text"], set(r["methods"])
         has_auth = bool(AUTH_RE.search(r.get("inline") or text))
-        mutating = bool(method_set & {"POST", "PUT", "PATCH", "DELETE", "handler"})
+        mutating = bool(method_set & {"POST", "PUT", "PATCH", "DELETE", "handler", "ANY"})
         is_admin = "admin" in r["route"].lower()
         looks_public = bool(PUBLIC_PATH_RE.search(r["route"]))
         label = f"{'/'.join(sorted(method_set)) or 'ANY'} {r['route']}"
@@ -497,17 +640,24 @@ def check_routes(repo, out, log):
                 out.add("Info", "Access control", f"{label} relies on middleware for auth", r["file"], r["line"], "",
                         "Confirm the middleware matcher covers this route and checks the user, not just a cookie.",
                         confidence="needs review")
+            elif r.get("global_auth"):
+                out.add("Info", "Access control", f"{label} relies on project-wide auth settings", r["file"], r["line"], "",
+                        "Django settings require login by default (IsAuthenticated / LoginRequiredMiddleware). Confirm "
+                        "this view doesn't opt out (AllowAny, @login_not_required) unless it is meant to be public.",
+                        confidence="needs review")
             else:
                 sev = "Critical" if is_admin else ("High" if mutating else "Medium")
                 out.add(sev, "Access control", f"{label} has no visible auth check", r["file"], r["line"], "",
                         "Verify the user at the top of the handler (e.g. supabase.auth.getUser() / getServerSession) "
                         "and check they own the resource. If it is meant to be public, document why.",
                         confidence="needs review")
-        if AI_RE.search(text) and not RATELIMIT_RE.search(text) and not RATELIMIT_RE.search(middleware):
+        # Python files often hold many routes: only flag handlers that use the AI client themselves
+        ai_here = r.get("py") is None or PY_AI_CALL_RE.search(r.get("inline") or "")
+        if AI_RE.search(text) and ai_here and not RATELIMIT_RE.search(text) and not RATELIMIT_RE.search(middleware):
             out.add("High", "Abuse", f"{label} calls an AI API with no rate limit", r["file"], r["line"], "",
                     "Add per-user rate limiting (e.g. @upstash/ratelimit) and require login, or anyone can run up your AI bill.")
         if re.search(r"stripe", text, re.I) and re.search(r"webhook", r["route"] + r["file"], re.I) \
-                and "constructEvent" not in text and "constructEventAsync" not in text:
+                and not re.search(r"constructEvent|construct_event", text):
             out.add("High", "Payments", f"{label}: Stripe webhook signature not verified", r["file"], r["line"], "",
                     "Use stripe.webhooks.constructEvent(rawBody, sig, STRIPE_WEBHOOK_SECRET); otherwise anyone can fake "
                     "'payment succeeded' events.")
@@ -723,6 +873,11 @@ def main():
             log.append(f"{label}: error {e!r}")
     print("→ api routes", file=sys.stderr)
     routes = check_routes(repo, out, log)
+    gaps += RUN_GAPS
+    if not routes and next(walk(repo, exts=CODE_EXT), None):
+        gaps.append("no API routes recognised (the mapper knows Next.js, Express-style, Supabase edge functions, "
+                    "Vercel Python, Flask, FastAPI and Django), so route auth / rate-limit checks did not run: "
+                    "review the API by hand")
     if a.url:
         print("→ live site", file=sys.stderr)
         try:

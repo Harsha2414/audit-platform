@@ -22,7 +22,7 @@ Missing engines are skipped and the built-in scanner covers secrets, so it still
 | Dependencies | osv-scanner (all ecosystems), falls back to npm audit |
 | Supabase | Every public table has RLS; policies with `using (true)`; login-only policies without ownership checks; RLS disabled |
 | Firebase | Firestore/Storage rules `if true`, signed-in-only writes, test-mode expiry, Realtime DB `.read/.write: true` |
-| API routes | Maps Next.js (app + pages), Express-style and Supabase edge functions; flags routes without auth, admin routes, AI endpoints without rate limits |
+| API routes | Maps Next.js (app + pages), Express-style, Supabase edge functions, Vercel Python functions (`api/*.py`), Flask, FastAPI (incl. `APIRouter` / `Blueprint` prefixes) and Django `urls.py`; flags routes without auth, admin routes, AI endpoints without rate limits. If no routes are recognised in a repo with code, the report lists it as a coverage gap |
 | Payments | Stripe webhooks without signature verification, prices taken from the request |
 | Live site (`--url`) | Same passive checks as the free website scan |
 | Claude review (`--ai`) | Removes false positives, re-rates severity, plain-English impact, specific fixes, executive summary |
