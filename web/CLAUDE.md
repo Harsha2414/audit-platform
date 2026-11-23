@@ -3,8 +3,8 @@
 ## What this is
 - index.html: the website (single page, no build step)
 - api/scan.py: Vercel serverless function for the free scan (GET /api/scan?url=...&verify=1)
-- api/_vibeaudit.py: the scanner engine, a synced copy of vibeaudit/vibeaudit.py. Never edit it here: change
-  vibeaudit.py, run `python3 sync_engine.py` in vibeaudit, then run tests/test_scan.py
+- api/_vibeaudit.py: the scanner engine, a synced copy of scanner/vibeaudit.py (monorepo root). Never edit it here: change
+  scanner/vibeaudit.py, run `python3 sync_engine.py` in scanner/, then run tests/test_scan.py
 - dev_server.py: local preview (`ALLOW_PRIVATE=1 python3 dev_server.py`, open http://localhost:3000)
 
 ## Safety rules (never change these without asking)

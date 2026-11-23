@@ -50,13 +50,13 @@ Report privately.
 ## One engine, three projects
 
 `vibeaudit.py` is the single source of truth for the scanner engine. Copies live in
-`clearward/api/_vibeaudit.py` (website free scan) and `clearward-audit/_vibeaudit.py` (Full Audit agent).
+`web/api/_vibeaudit.py` (website free scan) and `audit/_vibeaudit.py` (Full Audit agent) in this monorepo.
 Never edit the copies: change `vibeaudit.py`, then
 
 ```bash
-python3 tests/test_engine.py      # this repo's tests (offline)
-python3 sync_engine.py            # copy to the other two projects
+python3 tests/test_engine.py      # engine tests (offline)
+python3 sync_engine.py            # copy to web/ and audit/
 python3 sync_engine.py --check    # exit 1 if any copy has drifted
 ```
 
-and run `python3 tests/test_scan.py` in clearward and `python3 tests/run_tests.py` in clearward-audit.
+and run `python3 tests/test_scan.py` in web/ and `python3 tests/run_tests.py` in audit/.

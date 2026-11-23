@@ -15,7 +15,7 @@ Each folder keeps its own README, CLAUDE.md (safety rules) and tests, and its fu
 
 ## Tests
 ```bash
-cd scanner && python3 tests/test_engine.py   # when present (see DECISIONS.md, engine-sync)
+cd scanner && python3 tests/test_engine.py
 cd web     && python3 tests/test_scan.py
 cd audit   && python3 tests/run_tests.py
 ```
