@@ -6,6 +6,45 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-23 · Budgets from the design were guesses; a real repo ran them out
+- **Problem:** on Den (11 migrations, 32 tables) the Database agent hit its 80k token limit at turn 24, just before finishing; the Reviewer used 85k of 100k for 51 findings.
+- **Cause:** the design's per-agent budgets were set before any real run; the test app has 1 migration.
+- **Fix:** sized from the real run (database 250k / 50 turns, access_control 200k / 50 turns, reviewer 400k). The audit's $ cap ($25) stays the hard stop. Revisit after every 10 audits.
+
+## 2026-11-23 · The Reviewer running out would have stopped the whole audit
+- **Cause:** the Reviewer's own token limit raised the same error as the audit-wide $ cap.
+- **Fix:** the runner catches the agent's own limit, keeps the verdicts made so far, and leaves the rest unreviewed, so the audit is incomplete and a human finishes. Test added (fails without the fix).
+
+## 2026-11-23 · Scanner noise on a real Supabase app
+- **Problem:** half of Den's 51 findings were the scanner misreading normal policies: `to authenticated using (true)` reported as "publicly readable", `is_member(id)` / `exists (select … from posts …)` reported as "no ownership check". A human would have had 10 wrong High "needs review" items.
+- **Fix:** signed-in-only reads are Medium ("every signed-in user can read every row"), writes High instead of Critical; policies that use a helper function or an `exists(...)` subquery are left to the Database agent, which reads the function. Den: 28 High → 0 High + 11 Medium. Three safe look-alikes added to fixture-badapp.
+- **Lesson:** fixtures written by us are cleaner than real apps. Every real run should add its false alarms to a fixture.
+
+## 2026-11-23 · Cut-off agents reported "0 tool calls"
+- **Cause:** the counts lived in the loop that was interrupted. **Fix:** the agent loop attaches turns and tool calls to the error.
+
+## 2026-11-23 · The eval's one miss was our tool, not the AI
+- **Problem:** first real eval found 7/8; the public invoice-PDF bucket was "missed".
+- **Cause:** the agent did find it. `add_finding` treated any finding in the same file and category within 3 lines as a duplicate, so the bucket (line 52) was merged into the unrelated `delete_account` finding (line 50). The agent wrote this in its `not_checked` list.
+- **Fix:** a duplicate is now the same line, or the same rule within 3 lines. Test added with two different problems 2 lines apart (fails on the old check).
+- **Lesson:** read the agents' traces and summaries before blaming the model. A miss can be a harness bug.
+
+## 2026-11-23 · Agents couldn't search for plain text
+- **Cause:** `find_references` only took identifiers, to keep regexes out. Agents needed `"use server"` and a bucket name.
+- **Fix:** literal text is allowed and matched exactly (escaped), identifiers still match whole words.
+
+## 2026-11-23 · Token limits would have stopped agents almost at once
+- **Problem:** an agent re-sends its whole conversation every turn. Counting all of it against the agent's limit (e.g. 80k for Database) would end a 10-turn investigation early, and the limit stopped the whole audit.
+- **Fix:** limits count fresh tokens only (new input, cache writes, output); one cache breakpoint moves to the newest message each turn, so re-reads cost 5%. Hitting an agent's own limit stops only that agent and marks the audit incomplete; the audit-wide $ cap still stops everything.
+
+## 2026-11-23 · Old fake API broke when agents joined the audit
+- **Cause:** `test_harness.py`'s fake server assumed every request was one plain-text message; agent requests are multi-part conversations with tools.
+- **Fix:** the fake server reads both shapes and answers agent requests with a finished summary. The tests' assertions are unchanged.
+
+## 2026-11-23 · A clean scanner report on a broken app
+- **Problem:** the scanners report 0 findings on fixture-agents, which has 8 serious planted problems. A scanner-only audit would have called it clean.
+- **Lesson:** this is why the specialists exist, and why their quality is measured on an answer key (`evals/`), not by how a report looks.
+
 ## 2026-11-23 · Private key bodies weren't masked
 - **Problem:** found while testing `read_excerpt`. A private key pasted inside a code file (e.g. a template string in `lib/sign.ts`) only had its `-----BEGIN PRIVATE KEY-----` line masked; the base64 lines below it went out as-is. Same for the Reviewer's excerpts.
 - **Cause:** secret rules work on single matches; a PEM body is many plain base64 lines, and an excerpt can start in the middle of a key, without the BEGIN line.

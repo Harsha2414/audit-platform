@@ -213,6 +213,20 @@ class Findings(Base):
         self.add(b, file="lib/supabaseKeys.ts", line=i, evidence=key, category="Secrets", title="secret key")
         self.assertNotIn(key, _read(self.st.findings_path))
 
+    def test_two_different_problems_two_lines_apart_are_both_kept(self):
+        # Real eval miss (2026-11-23): a public bucket was merged into an unrelated finding 2 lines up.
+        sql = "supabase/migrations/001_init.sql"
+        lines = _read(os.path.join(self.repo, sql)).splitlines()
+        a, b = next(i for i, l in enumerate(lines, 1) if l.strip()), None
+        b = next(i for i in range(a + 1, a + 4) if lines[i - 1].strip())
+        b_ev = lines[b - 1].strip()[:30]
+        r1 = self.add(self.box(), file=sql, line=a, evidence=lines[a - 1].strip()[:30], category="Database",
+                      rule="rule-one", title="first")
+        r2 = self.add(self.box(), file=sql, line=b, evidence=b_ev, category="Database", rule="rule-two", title="second")
+        self.assertEqual((r1["status"], r2["status"]), ("added", "added"))
+        r3 = self.add(self.box(), file=sql, line=b, evidence=b_ev, category="Database", rule="rule-three", title="same line")
+        self.assertEqual(r3["status"], "exists")
+
     def test_findings_are_never_deleted_and_marks_need_a_reason(self):
         b = self.box()
         ln, code = self.first_code_line("app/api/admin/users/route.ts")
@@ -246,6 +260,13 @@ class Reading(Base):
         self.assertTrue(pol["supabase_policies"] and pol["firebase_rules"])
         refs = json.loads(b.call("find_references", {"symbol": "createClient"}))
         self.assertTrue(refs["hits"])
+        # literal text the agents needed in the real eval: directives, bucket names, header names
+        repo2 = os.path.join(self.tmp, "fa")
+        shutil.copytree(os.path.join(HERE, "fixtures", "fixture-agents"), repo2)
+        b2 = self.box(repo=repo2)
+        hits = json.loads(b2.call("find_references", {"symbol": '"use server"'}))["hits"]
+        self.assertEqual([h["file"] for h in hits], ["app/actions/invoices.ts"])
+        self.assertTrue(json.loads(b2.call("find_references", {"symbol": "invoice-pdfs"}))["hits"])
 
     def test_loud_failures(self):
         repo = os.path.join(self.tmp, "inj")

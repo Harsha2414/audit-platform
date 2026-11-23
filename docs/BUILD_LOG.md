@@ -4,7 +4,47 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 
 ---
 
-## 2026-11-23 · Step 2: tool layer `clearward-tools` (branch `feat/step2-tools`)
+## 2026-11-23 · Step 3: Database and Access control agents (PR #4, merged)
+Design build-order step 3. The first agents that investigate code themselves, through clearward-tools.
+
+| Piece | File |
+|---|---|
+| Agent instructions | `audit/agents/database.md`, `audit/agents/access_control.md`, shared `audit/agents/_specialist_rules.md` |
+| Running a specialist, recording its outcome | `audit/harness/specialists.py` |
+| Fixed graph now: scanners → routes → live → number → **agent:database → agent:access_control** → evidence gate → Reviewer → done check → report | `audit/harness/runner.py` |
+| Done check: every specialist must finish with its summary | `audit/harness/contract_check.py` (`every_specialist_finished`) |
+| Report: "Specialist coverage" table; anything an agent couldn't check becomes a coverage gap | runner |
+| Test app with 8 planted issues the scanners can't see, 4 safe look-alikes | `audit/fixtures/fixture-agents/` |
+| Answer key + real-API eval script | `audit/evals/fixture-agents.yaml`, `audit/evals/run_evals.py` |
+
+Baseline: the scanners alone find **0 of 8** planted issues in fixture-agents (they need reasoning: login-only policy, team self-join, `security definer` callable by anon, public invoice bucket, IDOR through the admin client, admin route without role check, mass assignment, server action without auth).
+
+Budget changes: an agent's token limit now counts fresh tokens only (new input, cache writes, output), since agents re-read their conversation every turn from cache at 5% price; hitting an agent's own limit stops that agent (audit incomplete), not the whole audit. The agent loop moves one cache breakpoint to the newest message each turn.
+
+Tests: `audit/tests/test_agents.py`, 6 tests, scripted fake API: an agent's finding is reviewed and reported; invented evidence is rejected and the agent is told; an agent that never finishes or gives no summary makes the audit incomplete; budget stop + resume doesn't re-run finished agents; no AI → skipped + incomplete; cache breakpoint. Each safeguard removed on purpose fails a test. All other suites pass.
+
+**Eval 1 (real API, operator's Mac, 2026-11-23 14:27):** 7/8 planted issues found, 0 false alarms on 4 safe look-alikes, $0.43 total (Database $0.23 in 9 turns / 26 tool calls, Access control $0.10 in 6 turns / 16 calls, Reviewer $0.09). All found issues confirmed by the Reviewer with sensible severities (2 Critical, 6 High).
+- The miss (DB4, public invoice bucket) was a **tool bug**: the agent found it, but `add_finding`'s duplicate check merged it into an unrelated finding 2 lines up. The agent said so in its summary. Fixed (see HURDLES).
+- Both agents tried to search plain text (`"use server"`, `invoice-pdfs`); `find_references` now accepts literal text (escaped, still no regex).
+- The Database agent also followed the service-role key into the routes and reported the access-control issues first; the Access control agent then confirmed each one with notes instead of filing duplicates. Coverage is right; the overlap is cheap at this size.
+- Answer key: DB3's window was wide enough to count the team-join finding too; tightened.
+
+**Eval 2 (after the fixes, 2026-11-23 14:41):** **8/8 found, 0 false alarms, $0.42** (Database $0.20 in 8 turns, Access control $0.11, Reviewer $0.11). Every finding confirmed by the Reviewer: 2 Critical (delete_account callable by anyone, deleteInvoice server action without auth), 7 High. Before/after: 7/8 → 8/8 at the same cost, so the change is kept.
+
+**Real repo 1: Den (operator's own app, Next.js 15 + Supabase, 11 migrations / 32 tables, 11 API routes), 2026-11-23 14:57.** $1.84, status **incomplete** (correctly):
+- The Database agent hit its 80k token limit at turn 24, while writing up. It had already added 3 findings, including a **High logic bug no scanner could see** (a user-editable column that decides which private data a user can read), plus 2 Low enumeration issues. The Access control agent finished: all routes checked, 4 scanner false alarms marked as noise. osv-scanner: 3 Next.js advisories in both apps.
+- 51 findings, 25 of them noise from the scanner's policy patterns (`to authenticated` called "publicly readable"; helper functions like `is_member()` and `exists (select … from posts)` called "no ownership check"). The Reviewer dismissed most, but 10 stayed as High "needs review".
+- The Reviewer used 85k of its 100k limit, and hitting it would have stopped the whole audit.
+
+Fixes (same PR): token allowances sized from this run (database 250k / 50 turns, access_control 200k / 50 turns, reviewer 400k); the Reviewer hitting its limit now leaves the rest for a human (incomplete) instead of stopping the audit; a cut-off agent keeps its turn/tool counts; the scanner tells signed-in-only from public (Medium, not High) and leaves helper-function and `exists(...)` policies to the Database agent. On Den the scanner's database findings went from 28 High to 0 High + 11 Medium. Fixture-badapp got 3 safe look-alikes for these patterns.
+
+**Real repo 1, run 2 (after the fixes, 2026-11-23 15:05): complete**, $1.26 (Database $0.56 in 21 turns / 45 tool calls, Access control $0.23, Reviewer $0.48). 34 findings: the Reviewer dismissed 17 (scanner and Semgrep noise), 17 reported, 4 left as "needs review" because the Reviewer wanted more context than its excerpt. The Database agent reported 3 real issues (a user-editable column that keeps a verified status across tenants, private-post attachments in a public bucket, account enumeration); Access control found none and said why. Same app, two runs: one Low issue from run 1 wasn't repeated and one Medium was new, and the main issue was High in run 1 and Medium in run 2. Agent judgment varies between runs, which is one reason a human approves every report.
+
+**Eval 3 (same day, 15:12):** 8/8, 0 false alarms, $0.41. The scanner and budget changes didn't hurt.
+
+**Step 3 done:** fixtures pass and one real repo tried (design rule). Next improvements seen in the data: give the Reviewer the read_excerpt tool (design §3) so "needs more context" cases can be settled, and run each eval twice to see variance. Specialists run one after another for now; parallel runs come with the queue/worker work.
+
+## 2026-11-23 · Step 2: tool layer `clearward-tools` (PR #3, merged)
 Design build order step 2. Agents (step 3+) will read code and write findings only through these tools.
 
 | Piece | File |

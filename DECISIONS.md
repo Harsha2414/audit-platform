@@ -2,6 +2,15 @@
 
 Short records of code-level choices that are not obvious from the code. Newest first. Product and design decisions: [docs/design/decisions.md](docs/design/decisions.md).
 
+## 2026-11-23: Specialists run one after another for now
+The design says specialists run in parallel. Step 3 runs them in sequence (database, then access_control) because the audit state isn't thread-safe yet and two agents is little time to save. Parallel runs come with the queue/worker work (separate processes, the findings store is already file-locked).
+
+## 2026-11-23: A specialist that doesn't finish makes the audit incomplete
+Every specialist must end with a JSON summary (`area_present`, `checked`, `not_checked`, `summary`). Not finishing (max turns, token limit, API failure, no summary, AI not allowed) is recorded, becomes a coverage gap, and the done check marks the audit incomplete. Its `not_checked` items are coverage gaps in the report.
+
+## 2026-11-23: Agent quality is measured on an answer key
+`evals/<fixture>.yaml` lists planted issues (file + line + what) and safe look-alikes. `evals/run_evals.py` runs the real harness and scores found / missed / false alarms. Any change to a prompt, model or tool is kept only if the score holds or improves (harness before/after rule).
+
 ## 2026-11-23: Agents reach code only through clearward-tools
 `harness/toolbox.py` is the single gate (design §4). The walls are code: path confinement (incl. symlinks), read-only, masking on every output, 60-line excerpts, binary refusal, per-agent tool lists in `agents.yaml`. No specialist has `set_verdict`, and Triage can't add findings. `add_finding` checks that the quoted evidence is really in the file within 3 lines of the given line (an agent can't invent code), allows 2 tries, then drops the finding and records it in state. Findings are never deleted, only marked with a reason.
 

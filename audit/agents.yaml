@@ -1,32 +1,37 @@
 # Agents used by the audit harness. Models start on Opus (decisions: Topic 4/10, Scaling D).
 # Move an agent to a cheaper model only after the before/after evals prove it is as good (Scaling E).
 # tools: the only clearward-tools this agent may call (enforced in harness/toolbox.py, not in prompts).
+# max_tokens_budget counts fresh tokens (new input + cache writes + output); the audit's $ cap is the hard stop.
+# Sizes come from real runs (see docs/BUILD_LOG.md); revisit after every 10 audits.
 agents:
   reviewer:
     model: claude-opus-5-5   # always Opus: the final judge
     max_tokens: 8000         # per reply
-    max_tokens_budget: 100000
+    max_tokens_budget: 400000   # 51 findings on the first real repo used 85k
     tools: [get_findings, read_excerpt, set_verdict]
   # Specialists (step 3 and 4 wire them into the runner; the tool walls are ready now).
   database:
     model: claude-opus-5-5
     max_tokens: 8000
-    max_tokens_budget: 80000
+    max_tokens_budget: 250000   # first real repo (11 migrations, 32 tables): 80k ran out at turn 24
+    max_turns: 50
     tools: [get_schema, get_policies, read_excerpt, find_references, get_findings, add_finding, update_finding]
   access_control:
     model: claude-opus-5-5
     max_tokens: 8000
-    max_tokens_budget: 120000
+    max_tokens_budget: 200000
+    max_turns: 50
     tools: [list_routes, read_excerpt, find_references, get_findings, add_finding, update_finding]
   payments_ai:
     model: claude-opus-5-5
     max_tokens: 8000
-    max_tokens_budget: 60000
+    max_tokens_budget: 150000
+    max_turns: 40
     tools: [list_routes, read_excerpt, find_references, get_findings, add_finding, update_finding]
   triage:
     model: claude-opus-5-5
     max_tokens: 8000
-    max_tokens_budget: 30000
+    max_tokens_budget: 100000
     tools: [get_findings, update_finding, read_excerpt]
 
 # Planned (not built yet): report_writer, fix.

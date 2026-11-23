@@ -70,6 +70,7 @@ def load_contract(path):
             "required_engines": list(done.get("required_engines", DEFAULT_REQUIRED_ENGINES)),
             "every_finding_has_evidence": bool(done.get("every_finding_has_evidence", True)),
             "every_finding_reviewed": bool(done.get("every_finding_reviewed", True)),
+            "every_specialist_finished": bool(done.get("every_specialist_finished", True)),
             "within_budget": True,  # never optional
         },
     }

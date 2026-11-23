@@ -68,6 +68,22 @@ def call(agent, model, system, user, budget, state, max_tokens=8000, timeout=600
     raise LLMError(last)
 
 
+def _cache_last(messages):
+    """Move the single conversation cache breakpoint to the newest message, so each turn re-reads the
+    earlier turns from cache (5% price) instead of paying for them again. Max 4 breakpoints per request:
+    system uses 1, this uses 1."""
+    for m in messages:
+        if isinstance(m["content"], list):
+            for c in m["content"]:
+                if isinstance(c, dict):
+                    c.pop("cache_control", None)
+    last = messages[-1]
+    if isinstance(last["content"], str):
+        last["content"] = [{"type": "text", "text": last["content"]}]
+    if last["content"]:
+        last["content"][-1]["cache_control"] = {"type": "ephemeral"}
+
+
 def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, max_tokens=8000, timeout=600):
     """Tool-use loop for one agent. Every tool request goes through toolbox.call (the walls live there).
 
@@ -83,9 +99,22 @@ def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, 
         raise LLMError("ANTHROPIC_API_KEY not set")
     messages = [{"role": "user", "content": user}]
     tools = api_tools(toolbox.allowed)
+    progress = {"turns": 0, "tool_calls": 0}
+    try:
+        return _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, max_turns, max_tokens,
+                           timeout, key, progress, ToolError)
+    except (BudgetExceeded, LLMError) as e:
+        e.turns, e.tool_calls = progress["turns"], progress["tool_calls"]  # so a cut-off agent's work is still counted
+        raise
+
+
+def _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, max_turns, max_tokens, timeout, key,
+                progress, ToolError):
     calls = 0
     for turn in range(1, max_turns + 1):
+        progress["turns"] = turn
         budget.check_before_call()
+        _cache_last(messages)
         body = {"model": model, "max_tokens": max_tokens, "tools": tools, "messages": messages,
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]}
         resp, last = None, None
@@ -118,6 +147,7 @@ def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, 
         results = []
         for u in uses:
             calls += 1
+            progress["tool_calls"] = calls
             try:
                 out, err = toolbox.call(u.get("name"), u.get("input") or {}), False
             except ToolError as e:
