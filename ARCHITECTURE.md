@@ -40,7 +40,8 @@ What exists in the code **today**. The target design (v5), most of it not built 
 - `--ai` sends masked findings to Claude for triage, only with client consent.
 - Harness mode (`--scope`, `harness/runner.py`): client contract, state in `audits/<id>/`, Reviewer agent with code rules, budget cap, done check in code. See audit/README.md.
 - Tool layer `clearward-tools` (`harness/toolbox.py`): the only way agents read client code or touch findings. Read-only, confined to the repo copy, masked, per-agent tool lists from `agents.yaml`, evidence-checked `add_finding`, no deletes, every call traced. Used in-process by `harness/llm.run_agent` and over stdio by `mcp_server.py`.
-- Tests: `tests/run_tests.py` runs against `fixtures/` (planted fake keys and bad patterns); `tests/test_harness.py` (harness, fake API); `tests/test_tools.py` (every tool wall).
+- Specialist agents (`harness/specialists.py`, instructions in `agents/`): Database and Access control run after the scanners, investigate through clearward-tools, and must finish with a summary. Measured by `evals/run_evals.py` against answer keys in `evals/`.
+- Tests: `tests/run_tests.py` runs against `fixtures/` (planted fake keys and bad patterns); `tests/test_harness.py` (harness, fake API); `tests/test_tools.py` (every tool wall); `tests/test_agents.py` (specialists, fake API).
 
 ## Data and secrets
 - Found secrets are never used or tested, and are masked everywhere (terminal, JSON, reports, logs, AI prompts).

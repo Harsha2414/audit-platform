@@ -6,6 +6,18 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-23 · Token limits would have stopped agents almost at once
+- **Problem:** an agent re-sends its whole conversation every turn. Counting all of it against the agent's limit (e.g. 80k for Database) would end a 10-turn investigation early, and the limit stopped the whole audit.
+- **Fix:** limits count fresh tokens only (new input, cache writes, output); one cache breakpoint moves to the newest message each turn, so re-reads cost 5%. Hitting an agent's own limit stops only that agent and marks the audit incomplete; the audit-wide $ cap still stops everything.
+
+## 2026-11-23 · Old fake API broke when agents joined the audit
+- **Cause:** `test_harness.py`'s fake server assumed every request was one plain-text message; agent requests are multi-part conversations with tools.
+- **Fix:** the fake server reads both shapes and answers agent requests with a finished summary. The tests' assertions are unchanged.
+
+## 2026-11-23 · A clean scanner report on a broken app
+- **Problem:** the scanners report 0 findings on fixture-agents, which has 8 serious planted problems. A scanner-only audit would have called it clean.
+- **Lesson:** this is why the specialists exist, and why their quality is measured on an answer key (`evals/`), not by how a report looks.
+
 ## 2026-11-23 · Private key bodies weren't masked
 - **Problem:** found while testing `read_excerpt`. A private key pasted inside a code file (e.g. a template string in `lib/sign.ts`) only had its `-----BEGIN PRIVATE KEY-----` line masked; the base64 lines below it went out as-is. Same for the Reviewer's excerpts.
 - **Cause:** secret rules work on single matches; a PEM body is many plain base64 lines, and an excerpt can start in the middle of a key, without the BEGIN line.

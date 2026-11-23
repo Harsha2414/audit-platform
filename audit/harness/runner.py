@@ -3,8 +3,8 @@
 Every step runs on every audit, in this order, and is recorded in state.json so a stopped or crashed
 audit resumes from the next unfinished step:
 
-  secrets → code_patterns → dependencies → supabase → firebase → routes → live
-  → number → evidence_gate → review → contract_check → report
+  secrets → code_patterns → dependencies → supabase → firebase → routes → live → number
+  → agent:database → agent:access_control → evidence_gate → review → contract_check → report
 
 Exit codes: 0 complete, no Critical/High · 1 complete with Critical/High · 2 incomplete
             3 stopped (budget cap) · 4 bad contract/config
@@ -16,13 +16,14 @@ import re
 import subprocess
 import sys
 
-from . import config, contract_check, reviewer
+from . import config, contract_check, reviewer, specialists
 from .budget import Budget, BudgetExceeded
 from .llm import LLMError
 from .state import AuditState
 
 ENGINE_STEPS = ["secrets", "code_patterns", "dependencies", "supabase", "firebase"]
-GRAPH = ENGINE_STEPS + ["routes", "live", "number", "evidence_gate", "review", "contract_check", "report"]
+GRAPH = (ENGINE_STEPS + ["routes", "live", "number"] + [f"agent:{n}" for n in specialists.SPECIALISTS]
+         + ["evidence_gate", "review", "contract_check", "report"])
 
 
 def _slug(s):
@@ -52,6 +53,9 @@ def versions(A, agents_cfg):
          "engine_sha": _sha(os.path.join(A.HERE, "_vibeaudit.py")),
          "rules_sha": _sha(A.LOCAL_RULES),
          "reviewer_prompt_sha": _sha(os.path.join(A.HERE, "agents", "reviewer.md")),
+         "specialist_prompts_sha": {n: _sha(os.path.join(A.HERE, "agents", f"{n}.md"))
+                                    for n in specialists.SPECIALISTS},
+         "specialist_rules_sha": _sha(os.path.join(A.HERE, "agents", "_specialist_rules.md")),
          "models": {n: c["model"] for n, c in agents_cfg["agents"].items()}}
     for name, vcmd, _lost, _install in A.ENGINES:
         if A.have(name):
@@ -145,6 +149,24 @@ def run(A, args):
                     f["id"] = f"F{i:03d}"
                 out.items = items
                 save()
+            elif step.startswith("agent:"):
+                name = step.split(":", 1)[1]
+                save()  # the agent reads and writes findings through the tool layer's store
+                if not config.ai_allowed(contract):
+                    specialists._save(st, name, {"status": "skipped", "area_present": None, "checked": [],
+                                                 "not_checked": [], "turns": 0, "tool_calls": 0,
+                                                 "summary": "AI not allowed by the contract; a human must cover this area"})
+                elif not os.environ.get("ANTHROPIC_API_KEY"):
+                    st.blocker(f"{name}: ANTHROPIC_API_KEY not set")
+                    specialists._save(st, name, {"status": "skipped", "area_present": None, "checked": [],
+                                                 "not_checked": [], "turns": 0, "tool_calls": 0,
+                                                 "summary": "ANTHROPIC_API_KEY not set"})
+                else:
+                    rec = specialists.run(name, A, repo, st, budget, agents_cfg)
+                    log.append(f"{specialists.LABELS.get(name, name)} agent: {rec['status']}, "
+                               f"{rec['tool_calls']} tool calls")
+                out = _restore_findings(A, st.load_findings())
+                save()
             elif step == "evidence_gate":
                 kept, rejected = contract_check.evidence_gate(out.items)
                 out.items = kept
@@ -221,9 +243,16 @@ def _write_report(A, st, contract, findings, missing, agents_cfg, args, stopped=
     lines = text.split("\n")
     lines[3:3] = header + [""]
     v = versions(A, agents_cfg)
+    specs = st.data.get("specialists") or {}
+    if specs:
+        lines += ["## Specialist coverage", "", "| Area | Status | Summary |", "|---|---|---|"]
+        for name, rec in specs.items():
+            summ = (rec.get("summary") or "").replace("|", "/").replace("\n", " ")
+            lines.append(f"| {specialists.LABELS.get(name, name)} | {rec.get('status')} | {summ} |")
+        lines.append("")
     lines += ["## Versions", "", "| Item | Version |", "|---|---|"]
     for k, val in v.items():
-        if k == "models":
+        if isinstance(val, dict):
             val = ", ".join(f"{n}: {m}" for n, m in val.items())
         lines.append(f"| {k} | {val} |")
     lines.append("")

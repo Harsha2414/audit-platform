@@ -55,6 +55,16 @@ Same tools for Claude Code or the Agent SDK, as an MCP server (one role per proc
 python3 mcp_server.py --repo ~/clients/acme-copy --audits-dir ~/audits-private --audit-id acme-2026-11-23 --role database
 ```
 
+## Specialist agents and evals
+In harness mode, two specialists run after the scanners: **Database** (RLS, policies, functions, storage, Firebase rules) and **Access control** (every route and server action: auth, ownership, roles, mass assignment). Their instructions are in `agents/`. They read code only through clearward-tools, add findings with exact evidence, and end with a summary of what they checked and couldn't check.
+
+Measure them with the real API (costs about a few dollars, capped):
+```bash
+cwkey
+python3 evals/run_evals.py          # scores fixtures/fixture-agents against evals/fixture-agents.yaml
+```
+Results go to `~/clearward-evals/<timestamp>/`, never into the repo.
+
 ## Rules of use
 - Only with the client's written permission and scope. `--ai` sends masked findings and short code excerpts to the Anthropic API: say so in the scope email.
 - Read-only: never edits the client's repo, never uses a found key. Secrets are masked everywhere (terminal, JSON, report, AI prompt).

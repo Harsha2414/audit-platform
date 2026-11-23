@@ -5,6 +5,11 @@ class BudgetExceeded(Exception):
     pass
 
 
+class AgentLimitExceeded(BudgetExceeded):
+    """One agent used its own token allowance. Stops that agent only; the audit goes on (and is marked
+    incomplete). The audit-wide $ cap is plain BudgetExceeded and stops the whole audit."""
+
+
 # USD per million tokens (platform.claude.com pricing page, checked 2026-11-23).
 # Overridable from agents.yaml `prices_per_mtok`.
 DEFAULT_PRICES = {
@@ -47,6 +52,11 @@ class Budget:
         d = self.state.data
         d["spend_usd"] = round(before + cost, 6)
         t = d["tokens"].setdefault(agent, {"input": 0, "output": 0, "calls": 0, "usd": 0.0})
+        t.setdefault("fresh", 0)
+        # Limits count fresh tokens: new input + cache writes + output. Cache reads (the agent re-reading
+        # its own conversation each turn) cost 5% and are not counted, or multi-turn agents hit limits early.
+        t["fresh"] += (usage.get("input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
+                       + usage.get("output_tokens", 0))
         t["input"] += usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
         t["output"] += usage.get("output_tokens", 0)
         t["calls"] += 1
@@ -59,6 +69,6 @@ class Budget:
         if d["spend_usd"] >= self.cap:
             raise BudgetExceeded(f"AI spend ${d['spend_usd']:.2f} reached the ${self.cap:.2f} cap")
         limit = self.agent_limits.get(agent)
-        if limit and t["input"] + t["output"] > limit:
-            raise BudgetExceeded(f"agent '{agent}' used {t['input'] + t['output']} tokens, over its {limit} limit")
+        if limit and t["fresh"] > limit:
+            raise AgentLimitExceeded(f"agent '{agent}' used {t['fresh']} fresh tokens, over its {limit} limit")
         return cost

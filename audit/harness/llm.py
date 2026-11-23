@@ -68,6 +68,22 @@ def call(agent, model, system, user, budget, state, max_tokens=8000, timeout=600
     raise LLMError(last)
 
 
+def _cache_last(messages):
+    """Move the single conversation cache breakpoint to the newest message, so each turn re-reads the
+    earlier turns from cache (5% price) instead of paying for them again. Max 4 breakpoints per request:
+    system uses 1, this uses 1."""
+    for m in messages:
+        if isinstance(m["content"], list):
+            for c in m["content"]:
+                if isinstance(c, dict):
+                    c.pop("cache_control", None)
+    last = messages[-1]
+    if isinstance(last["content"], str):
+        last["content"] = [{"type": "text", "text": last["content"]}]
+    if last["content"]:
+        last["content"][-1]["cache_control"] = {"type": "ephemeral"}
+
+
 def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, max_tokens=8000, timeout=600):
     """Tool-use loop for one agent. Every tool request goes through toolbox.call (the walls live there).
 
@@ -86,6 +102,7 @@ def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, 
     calls = 0
     for turn in range(1, max_turns + 1):
         budget.check_before_call()
+        _cache_last(messages)
         body = {"model": model, "max_tokens": max_tokens, "tools": tools, "messages": messages,
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]}
         resp, last = None, None

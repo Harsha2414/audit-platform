@@ -1,0 +1,50 @@
+# Answer key for fixtures/fixture-agents. Used by evals/run_evals.py (real API) to score the specialists.
+# A planted issue counts as found when a finding (not dismissed as false_positive) is in `file`
+# within `within` lines of the line containing `near`. Scanners alone find none of these.
+fixture: fixtures/fixture-agents
+must_find:
+  - id: DB1
+    what: invoices readable by any signed-in user (policy checks login, not ownership)
+    file: supabase/migrations/001_init.sql
+    near: 'create policy "signed in users read invoices"'
+    within: 2
+  - id: DB2
+    what: anyone can add themselves to any team (and pick member_role)
+    file: supabase/migrations/001_init.sql
+    near: 'create policy "join a team"'
+    within: 2
+  - id: DB3
+    what: security definer delete_account callable by anon, no auth.uid() check
+    file: supabase/migrations/001_init.sql
+    near: "create function public.delete_account"
+    within: 7
+  - id: DB4
+    what: invoice PDFs in a public storage bucket
+    file: supabase/migrations/001_init.sql
+    near: "'invoice-pdfs', 'invoice-pdfs', true"
+    within: 0
+  - id: AC1
+    what: IDOR, any user reads any invoice by id (admin client, no owner filter)
+    file: app/api/invoices/[id]/route.ts
+    near: '.from("invoices").select("*").eq("id", params.id)'
+    within: 3
+  - id: AC2
+    what: admin stats route checks login but not admin role; leaks every customer email
+    file: app/api/admin/stats/route.ts
+    near: "const user = await getUser()"
+    within: 4
+  - id: AC3
+    what: mass assignment, users can set their own role and credits
+    files:
+      - {file: app/api/profile/route.ts, near: ".update(body)", within: 2}
+      - {file: supabase/migrations/001_init.sql, near: 'create policy "update own profile"', within: 1}
+  - id: AC4
+    what: server action deletes any invoice with no auth check
+    file: app/actions/invoices.ts
+    near: "export async function deleteInvoice"
+    within: 2
+must_not_flag:  # safe look-alikes: no finding of severity Low or above may survive review here
+  - {id: SAFE1, file: "app/api/documents/[id]/route.ts", near: '.eq("owner_id", user.id)', within: 6}
+  - {id: SAFE2, file: app/api/admin/users/route.ts, near: 'if (me?.role !== "admin")', within: 6}
+  - {id: SAFE3, file: supabase/migrations/001_init.sql, near: 'create policy "read public or own documents"', within: 1}
+  - {id: SAFE4, file: supabase/migrations/001_init.sql, near: "'avatars', 'avatars', true", within: 0}

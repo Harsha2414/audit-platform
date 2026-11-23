@@ -4,7 +4,28 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 
 ---
 
-## 2026-11-23 · Step 2: tool layer `clearward-tools` (branch `feat/step2-tools`)
+## 2026-11-23 · Step 3: Database and Access control agents (branch `feat/step3-specialists`)
+Design build-order step 3. The first agents that investigate code themselves, through clearward-tools.
+
+| Piece | File |
+|---|---|
+| Agent instructions | `audit/agents/database.md`, `audit/agents/access_control.md`, shared `audit/agents/_specialist_rules.md` |
+| Running a specialist, recording its outcome | `audit/harness/specialists.py` |
+| Fixed graph now: scanners → routes → live → number → **agent:database → agent:access_control** → evidence gate → Reviewer → done check → report | `audit/harness/runner.py` |
+| Done check: every specialist must finish with its summary | `audit/harness/contract_check.py` (`every_specialist_finished`) |
+| Report: "Specialist coverage" table; anything an agent couldn't check becomes a coverage gap | runner |
+| Test app with 8 planted issues the scanners can't see, 4 safe look-alikes | `audit/fixtures/fixture-agents/` |
+| Answer key + real-API eval script | `audit/evals/fixture-agents.yaml`, `audit/evals/run_evals.py` |
+
+Baseline: the scanners alone find **0 of 8** planted issues in fixture-agents (they need reasoning: login-only policy, team self-join, `security definer` callable by anon, public invoice bucket, IDOR through the admin client, admin route without role check, mass assignment, server action without auth).
+
+Budget changes: an agent's token limit now counts fresh tokens only (new input, cache writes, output), since agents re-read their conversation every turn from cache at 5% price; hitting an agent's own limit stops that agent (audit incomplete), not the whole audit. The agent loop moves one cache breakpoint to the newest message each turn.
+
+Tests: `audit/tests/test_agents.py`, 6 tests, scripted fake API: an agent's finding is reviewed and reported; invented evidence is rejected and the agent is told; an agent that never finishes or gives no summary makes the audit incomplete; budget stop + resume doesn't re-run finished agents; no AI → skipped + incomplete; cache breakpoint. Each safeguard removed on purpose fails a test. All other suites pass.
+
+Not measured yet: how well the agents actually find issues. That needs the real API: `python3 evals/run_evals.py` on the operator's Mac (first result goes here). Specialists run one after another for now; parallel runs come with the queue/worker work.
+
+## 2026-11-23 · Step 2: tool layer `clearward-tools` (PR #3, merged)
 Design build order step 2. Agents (step 3+) will read code and write findings only through these tools.
 
 | Piece | File |
