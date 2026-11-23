@@ -2,6 +2,18 @@
 
 Short records of choices that are not obvious from the code. Newest first.
 
+## 2026-11-23: Harness mode is added next to the old CLI
+`audit.py --scope FILE` runs the harness (contract, state, Reviewer, budget, done check); without `--scope` the old one-shot CLI behaves exactly as before, so existing tests and habits keep working. The harness reuses the same scanner functions rather than copying them.
+
+## 2026-11-23: "Complete" is decided in code, not by an AI
+`harness/contract_check.py` checks the contract's `done_when`: required engines ran, every finding has evidence and a verdict, budget not exceeded, no blockers. An incomplete or stopped audit still writes a report, clearly marked "not for delivery".
+
+## 2026-11-23: AI verdicts pass through code rules
+The Reviewer's answer is applied by `harness/reviewer.apply_rules`: findings are never deleted; a dismissal next to AI-directed text, or of a Critical/High without a written reason, becomes `needs_review`; unknown answers become `needs_review`. Client code is sent as `<untrusted_code>` data, masked.
+
+## 2026-11-23: Engines don't phone home
+Semgrep runs with its version check and metrics off. The version check hung ~100s behind a proxy, and metrics would send data about client code to a third party.
+
 ## 2026-11-23: One monorepo, histories kept
 Merged vibeaudit, clearward and clearward-audit into `scanner/`, `web/`, `audit/` with `git subtree add` (no squash), so each project's commits stay in `git log`. One repo makes it possible to change the engine and both of its users in a single commit.
 - Imported from each project's `main`. The `engine-sync` branches (single v0.2 engine, sync script, `sb_secret_` / `sb_publishable_` rules) were not merged yet and are not in this import. When they land, the sync script's target paths change to `web/api/_vibeaudit.py` and `audit/_vibeaudit.py`.

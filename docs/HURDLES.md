@@ -1,0 +1,67 @@
+# Hurdles
+
+Problems hit while building, why they happened, and how they were solved. Newest first. Add one every time something costs more than a few minutes, so nobody hits it twice.
+
+Format: **Problem** · **Cause** · **Fix** · **Lesson**
+
+---
+
+## 2026-11-23 · `--check` said Semgrep was BROKEN, but audits worked
+- **Problem:** `audit.py --check` reported `BROKEN semgrep timeout`, while the regression tests (which run Semgrep) passed.
+- **Cause:** `semgrep --version` checks online for a newer version. Behind a proxy that call hung ~98 seconds, past the 60-second health-check timeout. Scans already passed `--disable-version-check`; `--version` did not.
+- **Fix:** every engine now runs with `SEMGREP_ENABLE_VERSION_CHECK=0` and `SEMGREP_SEND_METRICS=off` (`QUIET_ENV` in `audit.py`). `--version` now takes ~1 second.
+- **Lesson:** engines must never phone home during an audit: it's slow, and metrics would tell a third party about client code.
+
+## 2026-11-23 · Proving a test really protects a rule
+- **Problem:** a passing test only proves something if it would fail when the rule breaks.
+- **Fix:** for the prompt-injection rule, the rule was disabled on purpose; `test_injection_cannot_dismiss_a_finding` failed; rule restored, test passed. Do this for every new safety rule.
+
+## 2026-11-23 · Client data could end up in git
+- **Problem:** harness mode writes `audits/<id>/` (findings, code excerpts, traces) inside the repo folder by default.
+- **Fix:** `audits/` in root `.gitignore`. Real audits should point `--audits-dir` outside the repo anyway.
+
+## 2026-11-23 · Personal notes in design docs
+- **Problem:** the design decisions included private notes about roles and ownership that don't belong in a code repo.
+- **Fix:** the repo copy (`docs/design/decisions.md`) has a neutral line instead; the full version stays in the private project notes.
+
+## 2026-11-23 · Creating the GitHub repo from the cloud workspace failed
+- **Cause:** the `gh` CLI there had an invalid token.
+- **Fix:** created the repo from the Mac with Claude Code (`gh auth login`, `gh auth setup-git`), then pushed from there. Cloud sessions push to existing repos through the session's git access.
+
+## 2026-11-23 · Monorepo folder names collided on macOS
+- **Problem:** commands assumed `Clearward/` and `clearward/` were different folders.
+- **Cause:** the macOS file system is case-insensitive by default: they are the same folder.
+- **Fix:** built the monorepo in a new folder (`ClearwardProjects/`). Never rely on case to tell folders apart.
+
+## 2026-11-23 · Saving two project docs at once lost one
+- **Cause:** parallel writes to the same project raced.
+- **Fix:** write project docs one after the other.
+
+## 2026-11-22 · DNS rebinding in the free scan (SSRF)
+- **Problem:** the scan checked that a hostname resolved to a public IP, then let the HTTP library resolve it again. An attacker's DNS could answer differently the second time (e.g. `127.0.0.1`).
+- **Fix:** resolve once, check every address, connect to that exact IP, keep TLS verifying the hostname, ports 80/443 only.
+- **Follow-up bug:** only the first resolved address was tried; when that one was unreachable (for example an IPv6 address on a network without IPv6), the scan failed. Fixed to try every checked address in order. 28 tests.
+
+## 2026-11-22 · Fixture bugs Semgrep never saw
+- **Problem:** the regression test failed: Semgrep found nothing in the fixtures.
+- **Cause:** Semgrep's default ignore list skips `tests/` folders, and the fixtures lived in `tests/`.
+- **Fix:** fixtures moved to `audit/fixtures/`. Documented in the README, because client repos have the same blind spot in their `tests/` folders (secrets there are still caught by gitleaks and the built-in engine).
+
+## 2026-11-22 · Reports said "no gaps" when checks hadn't run
+- **Problem 1:** osv-scanner's "no packages found" was reported as a network error.
+- **Problem 2:** a repo where the route mapper found 0 routes still said "Coverage gaps: none".
+- **Fix:** parse osv's message correctly; report "no API routes recognised" as a gap; added the Python route mapper (Flask, FastAPI, Django, Vercel Python).
+- **Lesson:** a silent zero is worse than an error. Every check that didn't really run must show up as a gap.
+
+## 2026-11-21 · Semgrep installed but "not found"
+- **Cause:** `pip install semgrep` put it in a user bin folder not on `PATH`; then `pysemgrep` (which `semgrep` calls) was missing from `PATH` too.
+- **Fix:** add the folder to `PATH` / symlink both `semgrep` and `pysemgrep`. `--check` now tells MISSING (not installed) apart from BROKEN (installed but fails) and shows the fix.
+
+## 2026-11-20 · Terminal stuck at `quote>`
+- **Cause:** pasting rules text with an apostrophe into zsh opened an unfinished quote.
+- **Fix:** type `'` and Enter, or close the window. Write files with an editor or Claude Code, not by pasting text into the shell.
+- Also: Claude Code's first-run trust prompt defaults to "No, exit"; use the arrow keys to pick "Yes".
+
+## Known, not fixed yet
+- **OpenAI key rule false positive:** matches `sk-` inside words like "ri**sk-**management". Fix is on the `engine-sync` branch (see /DECISIONS.md).
+- **Vercel domain availability API returned 403** from the cloud workspace; domain was checked by hand.
