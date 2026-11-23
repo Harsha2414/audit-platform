@@ -47,6 +47,14 @@ python3 audit.py ~/clients/acme-copy --scope ~/audits-private/acme/scope.yaml --
 - Exit codes: 0 complete, 1 complete with Critical/High, 2 incomplete, 3 stopped at budget, 4 bad contract.
 - Keep `--audits-dir` outside this repo: it holds client data.
 
+## Tool layer (clearward-tools)
+Agents never read the client's repo directly. They call tools in `harness/toolbox.py`: `list_routes`, `read_excerpt`, `find_references`, `get_schema`, `get_policies`, `get_findings`, `add_finding`, `update_finding`, `set_verdict`. Each agent gets only the tools listed for it in `agents.yaml`.
+
+Same tools for Claude Code or the Agent SDK, as an MCP server (one role per process):
+```bash
+python3 mcp_server.py --repo ~/clients/acme-copy --audits-dir ~/audits-private --audit-id acme-2026-11-23 --role database
+```
+
 ## Rules of use
 - Only with the client's written permission and scope. `--ai` sends masked findings and short code excerpts to the Anthropic API: say so in the scope email.
 - Read-only: never edits the client's repo, never uses a found key. Secrets are masked everywhere (terminal, JSON, report, AI prompt).

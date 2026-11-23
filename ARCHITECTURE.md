@@ -1,5 +1,7 @@
 # Architecture
 
+What exists in the code **today**. The target design (v5), most of it not built yet, is [docs/design/architecture.md](docs/design/architecture.md).
+
 ```
                  scanner/vibeaudit.py   (the engine: secret rules, masking, live-site + repo scanning)
                     │  copied by the sync script (never edited in place)
@@ -36,7 +38,9 @@
 - Engines: gitleaks (secrets + history), semgrep (bundled rules in `rules/` + registry packs), osv-scanner / npm audit (dependencies), plus the built-in engine for secrets and the live site. `--check` reports MISSING / BROKEN engines.
 - Own checks: Supabase RLS and policies, Firebase rules, API route map (Next.js, Express, Supabase edge functions, Vercel Python, Flask, FastAPI, Django) with auth / admin / AI rate-limit flags, Stripe webhooks and client-side prices.
 - `--ai` sends masked findings to Claude for triage, only with client consent.
-- Tests: `tests/run_tests.py` runs against `fixtures/` (planted fake keys and bad patterns).
+- Harness mode (`--scope`, `harness/runner.py`): client contract, state in `audits/<id>/`, Reviewer agent with code rules, budget cap, done check in code. See audit/README.md.
+- Tool layer `clearward-tools` (`harness/toolbox.py`): the only way agents read client code or touch findings. Read-only, confined to the repo copy, masked, per-agent tool lists from `agents.yaml`, evidence-checked `add_finding`, no deletes, every call traced. Used in-process by `harness/llm.run_agent` and over stdio by `mcp_server.py`.
+- Tests: `tests/run_tests.py` runs against `fixtures/` (planted fake keys and bad patterns); `tests/test_harness.py` (harness, fake API); `tests/test_tools.py` (every tool wall).
 
 ## Data and secrets
 - Found secrets are never used or tested, and are masked everywhere (terminal, JSON, reports, logs, AI prompts).

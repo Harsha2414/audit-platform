@@ -20,7 +20,7 @@ Each folder keeps its own README, CLAUDE.md (safety rules) and tests, and its fu
 ```bash
 cd scanner && python3 tests/test_engine.py
 cd web     && python3 tests/test_scan.py
-cd audit   && python3 tests/run_tests.py && python3 tests/test_harness.py
+cd audit   && python3 tests/run_tests.py && python3 tests/test_harness.py && python3 tests/test_tools.py
 ```
 
 ## Secret scanning

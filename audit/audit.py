@@ -71,8 +71,23 @@ class Findings:
         return sorted(self.items, key=lambda f: (SEV_ORDER[f["severity"]], f["category"], f["file"]))
 
 
+# A private key's body is plain base64 lines: the secret rules only see the BEGIN line, and an excerpt
+# can start in the middle of a key. Mask whole PEM blocks, and any long base64-only run on a line.
+PEM_BLOCK_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
+B64_RUN_RE = re.compile(r"(?<![A-Za-z0-9+/=_.-])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=_.-])")
+
+
+def _mask_b64(m):
+    s = m.group(0)
+    # key material mixes digits with upper- and lower-case letters; paths and words don't
+    mixed = any(c.isdigit() for c in s) and any(c.isupper() for c in s) and any(c.islower() for c in s)
+    return "<masked base64>" if mixed else s
+
+
 def mask_text(text):
     """Mask anything that looks like a secret before it leaves the machine or hits a report."""
+    text = PEM_BLOCK_RE.sub("<masked private key>", text)
+    text = B64_RUN_RE.sub(_mask_b64, text)
     for _rid, _t, rx, _s, _f in va.SECRET_RULES:
         text = re.sub(rx, lambda m: va.mask(m.group(0)), text)
     text = va.JWT_RE.sub(lambda m: va.mask(m.group(0)), text)
@@ -679,7 +694,7 @@ def check_routes(repo, out, log):
                     pm.group(0)[:80], "Look the price up on the server (from a Stripe Price ID or your DB), never from the request.",
                     confidence="needs review")
     log.append(f"routes: {len(routes)} API routes mapped" + (" (auth middleware detected)" if mw_protects_api else ""))
-    return [{"route": r["route"], "methods": r["methods"], "file": r["file"]} for r in routes]
+    return [{"route": r["route"], "methods": r["methods"], "file": r["file"], "line": r["line"]} for r in routes]
 
 
 # ---------------------------------------------------------------- live site

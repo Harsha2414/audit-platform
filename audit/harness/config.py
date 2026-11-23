@@ -88,6 +88,10 @@ def load_agents(path):
             raise ConfigError(f"agents.yaml: agent '{name}' has no model")
         if not isinstance(cfg.get("max_tokens_budget", 0), int):
             raise ConfigError(f"agents.yaml: agent '{name}' max_tokens_budget must be an integer")
+        tools = cfg.get("tools", [])
+        if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
+            raise ConfigError(f"agents.yaml: agent '{name}' tools must be a list of tool names")
+        cfg["tools"] = tools
     a["agents"] = agents
     a.setdefault("prices_per_mtok", {})
     return a

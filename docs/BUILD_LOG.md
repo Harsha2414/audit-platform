@@ -4,6 +4,24 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 
 ---
 
+## 2026-11-23 · Step 2: tool layer `clearward-tools` (branch `feat/step2-tools`)
+Design build order step 2. Agents (step 3+) will read code and write findings only through these tools.
+
+| Piece | File |
+|---|---|
+| 9 tools + all walls | `audit/harness/toolbox.py` |
+| MCP server (stdio, standard library) | `audit/mcp_server.py` |
+| Agent tool loop (multi-turn, budget, retries, max turns) | `audit/harness/llm.py` → `run_agent` |
+| Per-agent tool lists + budgets for Database, Access control, Payments+AI, Triage | `audit/agents.yaml` |
+| Route map now includes line numbers | `audit/audit.py` (`check_routes`) |
+| PEM block + base64 masking | `audit/audit.py` (`mask_text`) |
+
+Walls: repo-only paths (no `..`, absolute paths, or symlinks pointing out), read-only, masked output (.env files show names only), binary refused, ≤60-line excerpts with long lines cut, untrusted-code tags that can't be closed from inside, AI-directed text flagged, per-agent tool lists, unknown tools/arguments refused, evidence must be really in the file near the line, 2 tries then dropped, no deletes, every call traced, a crashing tool returns an error instead of killing the audit.
+
+Tests: `audit/tests/test_tools.py`, 22 tests incl. a real MCP stdio round trip and the agent loop against a fake API. Each wall was removed on purpose to check a test fails: all six did after one test was strengthened (see HURDLES). Existing suites still pass.
+
+Not yet: `run_engines`, `surface_scan`, `email_dns` tools (the runner still runs engines itself); network allow-list and Docker isolation (step 5).
+
 ## 2026-11-23 · Engine sync (PR #1, branch `engine-sync`)
 - `scanner/vibeaudit.py` (v0.2) is the single source of truth; `scanner/sync_engine.py` copies it to `web/api/_vibeaudit.py` and `audit/_vibeaudit.py`; `--check` fails if a copy drifts.
 - Engine v0.2: crawls up to 15 same-site pages and up to 150 JS files (incl. Next.js build manifest and lazy chunks); CORS split into reflect-with-credentials (High), reflect (Medium), `*` (Low).
@@ -12,7 +30,7 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 - Tests: scanner 14, web 30, audit regression now also expects the Supabase keys and the planted OpenAI key.
 - The web free scan routes every engine request through its IP-pinned, deadline-limited fetcher, so the bigger crawl stays SSRF-safe and inside the 60s limit.
 
-PR #2 (step 1) has PR #1 merged in (one conflict in `audit/CLAUDE.md`, both sides kept). All suites pass together. Merge order: PR #1, then PR #2.
+PR #2 (step 1) has PR #1 merged in (one conflict in `audit/CLAUDE.md`, both sides kept). All suites pass together. Both merged into `main` on 2026-11-23 (PR #1, then PR #2).
 
 ## 2026-11-23 · Step 1: audit harness (branch `feat/step1-harness`)
 
