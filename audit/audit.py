@@ -109,9 +109,15 @@ def snippet(path, line, radius=12):
     return mask_text("\n".join(f"{i + 1:4d}  {lines[i]}" for i in range(a, b)))
 
 
+# Engines must not phone home during an audit: Semgrep's version check alone can hang ~100s
+# behind a proxy, and metrics would send data about the client's code to a third party.
+QUIET_ENV = {"SEMGREP_ENABLE_VERSION_CHECK": "0", "SEMGREP_SEND_METRICS": "off"}
+
+
 def run(cmd, cwd=None, timeout=900):
     try:
-        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                           env={**os.environ, **QUIET_ENV})
         return r.returncode, r.stdout, r.stderr
     except FileNotFoundError:
         return 127, "", "not installed"
@@ -193,6 +199,12 @@ def check_engines():
             print(f"BROKEN   {n:12} {detail}  ({shutil.which(n)})")
             continue
         print(f"OK       {n:12} {detail}  ({shutil.which(n)})")
+    try:
+        import yaml
+        print(f"OK       {'pyyaml':12} {yaml.__version__}  (harness: reads audit-scope.yaml)")
+    except ImportError:
+        ok = False
+        print(f"MISSING  {'pyyaml':12} needed for --scope with .yaml contracts  →  pip3 install pyyaml")
     print("\nAll engines installed and working." if ok
           else "\nWARNING: some engines are missing or broken, audits will have coverage gaps.")
     return 0 if ok else 1
@@ -816,6 +828,13 @@ def render_report(name, repo, url, findings, summary, log, routes, gaps=()):
             L.append(f"- **Evidence:** `{f['evidence']}`")
         if f.get("explanation"):
             L.append(f"- **What could happen:** {f['explanation']}")
+        tags = [t for t in (f.get("owasp"), f.get("cwe")) if t]
+        if tags:
+            L.append(f"- **Tags:** {' · '.join(tags)}")
+        if f.get("fix_within"):
+            L.append(f"- **Fix within:** {f['fix_within']}")
+        if f.get("verdict") == "needs_review" and f.get("reviewer_note"):
+            L.append(f"- **Reviewer note:** {f['reviewer_note']}")
         L += [f"- **Fix:** {f['fix']}", "- **Status:** Open", ""]
     if routes:
         L += ["## API routes reviewed", "", "| Route | Methods | File |", "|---|---|---|"]
@@ -843,11 +862,17 @@ def main():
     ap.add_argument("--ai", action="store_true", help="Claude review: triage + explanations (needs ANTHROPIC_API_KEY and client consent)")
     ap.add_argument("--out", default="reports", help="output folder (default: reports/)")
     ap.add_argument("--offline", action="store_true", help="skip online rule packs (Semgrep registry); bundled rules still run")
+    ap.add_argument("--scope", help="harness mode: client contract (audit-scope.yaml); enables state, Reviewer gate, budget cap")
+    ap.add_argument("--audit-id", help="harness mode: audit id (default <client>-<date>); reuse it to resume")
+    ap.add_argument("--audits-dir", default="audits", help="harness mode: where audits/<id>/ state lives (default audits/)")
     a = ap.parse_args()
     if a.check:
         sys.exit(check_engines())
     if not a.repo:
         ap.error("the repo argument is required (or use --check)")
+    if a.scope:
+        from harness import runner
+        sys.exit(runner.run(sys.modules[__name__], a))
 
     global OFFLINE
     OFFLINE = a.offline

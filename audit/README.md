@@ -35,6 +35,18 @@ Missing engines are skipped and the built-in scanner covers secrets, so it still
 - `--offline`: skip online rule packs and OSV (fast; bundled rules still run)
 - `--out DIR`: report folder (default `reports/`)
 
+## Harness mode (paid audits)
+```bash
+cp examples/audit-scope.example.yaml ~/audits-private/acme/scope.yaml   # fill in from the signed scope
+python3 audit.py ~/clients/acme-copy --scope ~/audits-private/acme/scope.yaml --audits-dir ~/audits-private
+```
+- Reads the client contract, keeps state in `<audits-dir>/<audit-id>/` (state.json, findings.jsonl, trace.jsonl, report.md), and resumes from the last finished step if run again with the same `--audit-id`.
+- Every finding goes through the evidence gate and the Reviewer agent (Opus, `agents.yaml`). The AI can't delete findings, can't dismiss one next to AI-directed text, and can't dismiss Critical/High without a written reason.
+- Stops at the contract's budget (max $25, warning at 80%).
+- The report says Complete / Incomplete / STOPPED and lists findings that need a human. Nothing is sent to a client before a person approves it.
+- Exit codes: 0 complete, 1 complete with Critical/High, 2 incomplete, 3 stopped at budget, 4 bad contract.
+- Keep `--audits-dir` outside this repo: it holds client data.
+
 ## Rules of use
 - Only with the client's written permission and scope. `--ai` sends masked findings and short code excerpts to the Anthropic API: say so in the scope email.
 - Read-only: never edits the client's repo, never uses a found key. Secrets are masked everywhere (terminal, JSON, report, AI prompt).

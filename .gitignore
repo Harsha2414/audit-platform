@@ -6,3 +6,6 @@ __pycache__/
 .env.*
 # The audit fixture's planted .env (fake keys) is a test input and stays tracked.
 !audit/fixtures/**/.env
+
+# Harness state holds client findings and code excerpts: never commit it.
+audits/

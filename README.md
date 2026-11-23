@@ -12,12 +12,15 @@ Each folder keeps its own README, CLAUDE.md (safety rules) and tests, and its fu
 
 - How the parts fit together: [ARCHITECTURE.md](ARCHITECTURE.md)
 - Why things are the way they are: [DECISIONS.md](DECISIONS.md)
+- Target design (v5) and every design decision: [docs/design/architecture.md](docs/design/architecture.md), [docs/design/decisions.md](docs/design/decisions.md)
+- What was built, step by step: [docs/BUILD_LOG.md](docs/BUILD_LOG.md)
+- Problems hit and how they were solved: [docs/HURDLES.md](docs/HURDLES.md)
 
 ## Tests
 ```bash
 cd scanner && python3 tests/test_engine.py
 cd web     && python3 tests/test_scan.py
-cd audit   && python3 tests/run_tests.py
+cd audit   && python3 tests/run_tests.py && python3 tests/test_harness.py
 ```
 
 ## Secret scanning

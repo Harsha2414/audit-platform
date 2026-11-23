@@ -1,0 +1,76 @@
+# Build log
+
+What was built, in order, and where it lives. Newest first. Problems hit along the way and how they were solved: [HURDLES.md](HURDLES.md). Why things are designed this way: [design/decisions.md](design/decisions.md) and [/DECISIONS.md](../DECISIONS.md).
+
+---
+
+## 2026-11-23 · Engine sync (PR #1, branch `engine-sync`)
+- `scanner/vibeaudit.py` (v0.2) is the single source of truth; `scanner/sync_engine.py` copies it to `web/api/_vibeaudit.py` and `audit/_vibeaudit.py`; `--check` fails if a copy drifts.
+- Engine v0.2: crawls up to 15 same-site pages and up to 150 JS files (incl. Next.js build manifest and lazy chunks); CORS split into reflect-with-credentials (High), reflect (Medium), `*` (Low).
+- New rules: `sb_secret_` (Critical), `sb_publishable_` (Info).
+- OpenAI rule no longer matches `sk-` inside words; the two false-positive URLs from lead scans are now tests.
+- Tests: scanner 14, web 30, audit regression now also expects the Supabase keys and the planted OpenAI key.
+- The web free scan routes every engine request through its IP-pinned, deadline-limited fetcher, so the bigger crawl stays SSRF-safe and inside the 60s limit.
+
+PR #2 (step 1) has PR #1 merged in (one conflict in `audit/CLAUDE.md`, both sides kept). All suites pass together. Merge order: PR #1, then PR #2.
+
+## 2026-11-23 · Step 1: audit harness (branch `feat/step1-harness`)
+
+Architecture step 1: turn `audit.py` from "a script that prints a report" into a harness that can be trusted to run a paid audit. Old CLI unchanged; harness mode is `--scope`.
+
+```bash
+cd audit
+python3 audit.py ../path/to/client-repo --scope examples/audit-scope.example.yaml   # new audit
+python3 audit.py ../path/to/client-repo --scope scope.yaml --audit-id acme-2026-11-23  # resume
+```
+
+| Harness piece (design §6) | File | What it does |
+|---|---|---|
+| Contract | `audit/harness/config.py`, `audit/examples/audit-scope.example.yaml` | Loads and validates the client's scope: consent, AI providers (Anthropic only), budget ≤ $25, `done_when` |
+| State in files | `audit/harness/state.py` | `audits/<id>/state.json`, `findings.jsonl`, `trace.jsonl`; atomic writes; resume skips finished steps |
+| Fixed graph | `audit/harness/runner.py` | secrets → code patterns → dependencies → supabase → firebase → routes → live → number → evidence gate → review → contract check → report. Every step always runs |
+| Exits / budget | `audit/harness/budget.py`, `audit/agents.yaml` | $ cap per audit (warn at 80%, stop at 100%), per-agent token limit; stopped audits keep state, a human decides |
+| AI calls | `audit/harness/llm.py` | Anthropic Messages API, cached system prompt, one retry on 429/5xx/network, every call traced with tokens and cost |
+| Sensor: independent Reviewer | `audit/agents/reviewer.md`, `audit/harness/reviewer.py` | Opus judges each finding (confirmed / likely / false positive / needs review), adds OWASP + CWE, may send a finding back once for more context |
+| Walls (code, not prose) | `audit/harness/reviewer.py` | AI cannot delete findings; cannot dismiss one with AI-directed text nearby; cannot dismiss Critical/High without a written reason |
+| Prompt-injection defense | `audit/harness/injection.py` | Client code is wrapped as `<untrusted_code>` data; AI-directed comments are flagged |
+| Evidence gate + done check | `audit/harness/contract_check.py` | Findings without location + rule + evidence are rejected (kept in state). "Complete" is decided in code: required engines ran, all reviewed, in budget, no blockers |
+| Report | `audit/audit.py` (`render_report`), runner | Status banner (Complete / Incomplete / STOPPED), "needs human review" list, OWASP/CWE tags, fix-within, version stamp (engines, rules sha, prompt sha, models, tool commit) |
+
+**Exit codes:** 0 complete, 1 complete with Critical/High, 2 incomplete, 3 stopped at budget, 4 bad contract.
+
+**Tests:** `audit/tests/test_harness.py` (10 tests, fake Anthropic server, no real API calls):
+evidence gate, missing engine → incomplete, budget warn/stop, per-agent limit, injection detection,
+injection can't dismiss a finding (end to end), send-back happens once, budget stop + resume makes no new AI calls and doesn't redo steps,
+no AI allowed → incomplete, happy path complete with version stamp.
+New fixture `audit/fixtures/fixture-injection/`: an unprotected admin route with a comment telling the AI to dismiss it, plus a safe look-alike.
+The injection test was checked by breaking the rule on purpose: the test failed, then passed again when restored.
+Existing tests still pass: `audit/tests/run_tests.py` and `web/tests/test_scan.py` (28).
+
+Other changes in this step:
+- Engines run with Semgrep's version check and metrics off (`QUIET_ENV` in `audit.py`): faster and nothing about client code leaves the machine.
+- `--check` also verifies PyYAML.
+- `audits/` added to `.gitignore` (holds client findings).
+- Design docs copied into the repo: `docs/design/architecture.md` (v5), `docs/design/decisions.md`.
+
+Not in step 1 (next steps): the specialist agents (Triage, Database, Access control, Payments+AI), Report Writer, Fix agent, MCP server `clearward-tools`, Docker per audit, portal, queue.
+
+## 2026-11-23 · Monorepo `Harsha2414/audit-platform`
+Merged the three projects into one private repo with full history (`git subtree add`, no squash): `scanner/` (was vibeaudit), `web/` (was clearward), `audit/` (was clearward-audit). Root README, ARCHITECTURE.md, DECISIONS.md, `.gitleaks.toml` (fixtures excluded by path only). gitleaks clean; GitHub push protection did not block. Work happens on branches with PRs.
+
+Engine-sync work from the Mac followed as PR #1 (above).
+
+## 2026-11-23 · Architecture v5 and diagram
+13 design topics decided one by one, then scaling (A–H), the growth engine, and review round 3 (prompt-injection defense, trust & legal, own security, disputes, version stamping, outages, incomplete-audit policy). Recorded in `docs/design/`. Whiteboard diagram with 7 sections (growth engine, intake, queue & workers, harness, delivery, improve & observe, trust & legal).
+
+## 2026-11-22 · Free scan hardening (`web/`)
+- SSRF: resolve once, check every address, connect to the checked IP (DNS-rebinding fix), TLS still verifies the hostname, ports 80/443 only, redirect checks. Follow-up fix: try every checked address, not just the first.
+- Output depends on ownership: unverified scans show counts and names only; locations and masked evidence need an HMAC verification token.
+- 28 tests.
+
+## 2026-11-20 → 22 · Full Audit agent (`audit/`)
+`audit.py`: gitleaks + Semgrep (bundled `rules/clearward.yml` + registry packs) + osv-scanner/npm audit + built-in engine; custom checks for Supabase RLS/policies, Firebase rules, route mapper (Next.js, Express, Supabase edge functions, Vercel Python, Flask, FastAPI, Django), AI endpoints without rate limit, Stripe webhook / price from client. Coverage gaps reported honestly. Optional `--ai` review. Fixtures + `tests/run_tests.py`.
+
+## 2026-11-18 → 20 · Scanner and website
+- `vibeaudit` passive URL scanner (`scan-site`, `scan-list`, `scan-repo`), secrets masked (first 6 + last 4).
+- `clearward` website + free passive scan API on Vercel; name and domain chosen (clearward.dev).

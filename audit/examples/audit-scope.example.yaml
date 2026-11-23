@@ -1,0 +1,20 @@
+# Client contract for one Full Audit. Copy, fill in, and pass with --scope.
+# Generated from the signed scope form in the portal later; filled by hand for now.
+client: Acme Inc
+app_name: Acme Bookings
+repos:
+  - github.com/acme/bookings        # read-only GitHub App access, or zip_upload: true
+zip_upload: false
+live_url: https://bookings.acme.example   # passive live scan; leave empty to skip
+db_access: dump                   # dump | live_readonly | none
+test_accounts: false
+checks_allowed: [all]
+ai_providers: [anthropic]         # only Anthropic is allowed; [] means no AI review (human reviews everything)
+retention: default                # default | keep_30d | delete_all
+consent_signed_at: "2026-11-23"
+signed_by: Jane Founder
+budget_usd: 25                    # hard cap; at most 25
+done_when:
+  required_engines: [gitleaks, semgrep, osv-scanner]
+  every_finding_has_evidence: true
+  every_finding_reviewed: true
