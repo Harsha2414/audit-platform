@@ -8,6 +8,7 @@ Commands
                      headers, CORS. Only fetches what any browser visitor downloads.
   scan-list <file>   Run scan-site on every URL in a file (one per line, # for comments).
                      Writes reports/<domain>/scan.md + scan.json and reports/summary.md.
+                     Waits --delay seconds between sites (default 2.5).
 
 Options
   --report FILE      Also write a Markdown findings table for the client report.
@@ -24,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -369,11 +371,13 @@ def site_dir(url):
     return os.path.join("reports", re.sub(r"[^A-Za-z0-9.\-]", "_", host) or "unknown")
 
 
-def scan_list(path, max_scripts=40):
+def scan_list(path, max_scripts=40, delay=2.5):
     with open(path, encoding="utf-8") as fh:
         urls = [l.strip() for l in fh if l.strip() and not l.strip().startswith("#")]
     rows = []
     for n, url in enumerate(urls, 1):
+        if n > 1 and delay > 0:
+            time.sleep(delay)  # be polite: don't hit sites back to back
         sys.stdout.flush()
         print(f"\n=== [{n}/{len(urls)}] {url}", file=sys.stderr)
         try:
@@ -429,13 +433,16 @@ def main():
     l = sub.add_parser("scan-list", help="scan-site every URL in a file (default passive mode only)")
     l.add_argument("file")
     l.add_argument("--max-scripts", type=int, default=40)
+    l.add_argument("--delay", type=float, default=2.5, help="seconds to wait between sites (default 2.5)")
     for p in (r, s):
         p.add_argument("--report")
         p.add_argument("--json")
     a = ap.parse_args()
 
     if a.cmd == "scan-list":
-        sys.exit(1 if scan_list(a.file, a.max_scripts) <= 1 else 0)
+        if a.delay < 0:
+            ap.error("--delay must be 0 or more")
+        sys.exit(1 if scan_list(a.file, a.max_scripts, a.delay) <= 1 else 0)
     if a.cmd == "scan-repo":
         target, res = a.path, scan_repo(a.path, history=not a.no_history)
     else:
