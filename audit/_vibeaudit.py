@@ -41,7 +41,7 @@ SEV_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3, "Info": 4}
 
 # (id, title, regex, severity, fix)
 SECRET_RULES = [
-    ("openai-key", "OpenAI API key", r"sk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}", "Critical",
+    ("openai-key", "OpenAI API key", r"(?<![A-Za-z0-9])sk-(?!ant-)(?:proj-|svcacct-)?(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{20,}", "Critical",
      "Call OpenAI from a server route; rotate the key at platform.openai.com."),
     ("anthropic-key", "Anthropic API key", r"sk-ant-[A-Za-z0-9_\-]{20,}", "Critical",
      "Move the call server-side; rotate the key in the Anthropic Console."),

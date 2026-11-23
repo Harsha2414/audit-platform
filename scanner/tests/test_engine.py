@@ -63,6 +63,37 @@ class SupabaseNewKeys(unittest.TestCase):
         self.assertEqual(v.mask("sk-proj-1234567890abcdef"), "sk-pro...cdef")
 
 
+class OpenAIKeyRule(unittest.TestCase):
+    """The OpenAI rule used to match `sk-` inside words. Both strings below were flagged Critical
+    in passive lead scans (2026-11-23) and are only URLs."""
+
+    def hits(self, text):
+        out = v.Findings()
+        v.scan_text(text, "x.js", out)
+        return [f for f in out.items if f["rule"] == "openai-key"]
+
+    def test_sk_inside_a_word_is_not_a_key(self):
+        for text in [
+            'href="https://bloomberg.avature.net/careers/JobDetail/'
+            'Buy-Side-Pre-sales-Engineer-Risk-Enterprise-Sales-Financial-Solutions/45773"',
+            '{label:"NIST: AI Risk Management Framework",url:"https://www.nist.gov/itl/ai-risk-management-framework"}',
+            "const task-management-dashboard-overview = 1",
+        ]:
+            self.assertEqual(self.hits(text), [], text)
+
+    def test_hyphenated_words_without_digits_are_not_a_key(self):
+        self.assertEqual(self.hits('slug = "sk-enterprise-sales-financial-solutions"'), [])
+
+    def test_real_looking_keys_are_still_critical(self):
+        fake = "sk-" + "proj-" + "Zq8wN3vR5tY7uI9oP1aS2dF4gH6jK0lX"   # fake value
+        for text in [f'OPENAI_API_KEY={fake}', f'const k="{fake}"', f"key:'{fake}'",
+                     "Authorization: Bearer sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"]:
+            hits = self.hits(text)
+            self.assertEqual(len(hits), 1, text)
+            self.assertEqual(hits[0]["severity"], "Critical")
+            self.assertNotIn(fake, hits[0]["evidence"])
+
+
 class FakeWeb:
     """Stands in for vibeaudit.fetch: {url: (status, headers, body)}; records every request."""
 
