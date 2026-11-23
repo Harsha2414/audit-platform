@@ -4,3 +4,4 @@
 - Never use, test or print a found secret. Keep masking (va.mask / mask_text) on every output path.
 - Do not send unmasked code or secrets to any API. --ai only with client consent.
 - When adding a check: add a fixture to fixtures/ (not tests/: semgrep skips it) with a bad and a safe example, run `python3 tests/run_tests.py`, then commit.
+- _vibeaudit.py is a synced copy of vibeaudit/vibeaudit.py. Never edit it here: change vibeaudit.py, run `python3 sync_engine.py` in vibeaudit, then run `python3 tests/run_tests.py`.
