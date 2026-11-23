@@ -15,16 +15,18 @@ from . import llm
 from .budget import AgentLimitExceeded
 from .toolbox import ToolBox
 
-SPECIALISTS = ["database", "access_control"]  # step 4 adds payments_ai and triage
+SPECIALISTS = ["database", "access_control", "payments_ai"]
 LABELS = {"database": "Database", "access_control": "Access control", "payments_ai": "Payments + AI",
           "triage": "Triage"}
 
 
 def _prompt(here, name):
-    with open(os.path.join(here, "agents", "_specialist_rules.md"), encoding="utf-8") as fh:
-        rules = fh.read()
     with open(os.path.join(here, "agents", f"{name}.md"), encoding="utf-8") as fh:
-        return fh.read() + "\n\n" + rules
+        own = fh.read()
+    if name not in SPECIALISTS:  # e.g. triage: self-contained instructions, no add_finding rules
+        return own
+    with open(os.path.join(here, "agents", "_specialist_rules.md"), encoding="utf-8") as fh:
+        return own + "\n\n" + fh.read()
 
 
 def _stack(A, repo):
@@ -47,6 +49,12 @@ def _stack(A, repo):
 
 
 def _user_message(A, repo, findings, name):
+    if name == "triage":
+        by_src = {}
+        for f in findings:
+            by_src[f.get("source", "?")] = by_src.get(f.get("source", "?"), 0) + 1
+        return (f"There are {len(findings)} findings (by source: {json.dumps(by_src)}). Use get_findings, read the "
+                "code where needed, mark duplicates and obvious scanner noise, then finish with the JSON summary.")
     by_cat = {}
     for f in findings:
         by_cat[f["category"]] = by_cat.get(f["category"], 0) + 1

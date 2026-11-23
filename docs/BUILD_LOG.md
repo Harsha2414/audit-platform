@@ -4,6 +4,26 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 
 ---
 
+## 2026-11-23 · Step 4: all remaining audit agents (branch `feat/step4-agents`)
+The operator decided to build every agent first and test them together on real apps afterwards.
+
+| Agent | What it does | Code rules around it |
+|---|---|---|
+| **Payments + AI abuse** (`agents/payments_ai.md`) | Follows the money (checkout → webhook/success page → database) and every paid API call (auth, per-user limits, client-chosen model/tokens, AI output driving code) | Same tool walls as the other specialists; must finish with a summary |
+| **Triage** (`agents/triage.md`, `harness/triage.py`) | Marks duplicates and obvious scanner noise before the Reviewer | A duplicate is merged only into an existing non-duplicate finding, which keeps the higher severity. `noise` dismisses only Low/Info **scanner** findings with no AI-directed text nearby; everything else still goes to the Reviewer, which never sees Triage's notes. Nothing is deleted. |
+| **Reviewer with tools** (`harness/reviewer.py`) | Can read more code (`read_excerpt`, `find_references`) before deciding, e.g. a helper function a policy calls | Read-only tools only; same verdict rules in code as before |
+| **Report Writer** (`agents/report_writer.md`, `harness/report_writer.py`) | "What this means for you" summary, "Do this first" list, and a copy-paste fix prompt per finding (also `fix-prompts.md`) | Sees only Reviewer-approved findings; prompts for other ids dropped; a summary naming any other finding is rejected (standard report used); all output masked; a failure never blocks the audit |
+
+Graph now: scanners → routes → live → number → database → access_control → payments_ai → triage → triage_rules → evidence gate → Reviewer → done check → Report Writer → report.
+
+New test app `fixtures/fixture-payments`: 6 planted payment/AI bugs (credits from client metadata, plan granted from the success URL, rate limit keyed by a client header, quota in a cookie, client-chosen model and token count, AI output choosing a database function) and 3 safe look-alikes. Scanners alone: 0 of 6 (only two generic "no auth check" flags). Answer key `evals/fixture-payments.yaml`; `evals/run_evals.py` now runs every answer key by default and prints a combined table.
+
+Also fixed: Semgrep evidence was the text "requires login" (Semgrep OSS hides matched lines when not logged in), so the Reviewer got useless evidence; the matched line is now read from the file (regression test added).
+
+Tests: `test_agents.py` 13 (Triage rules unit test, Triage end to end, Reviewer reading code, Report Writer checks); every new rule removed on purpose fails a test. All suites pass. Real-API results: pending, combined run on the operator's Mac.
+
+Not built yet: the **Fix agent**, which needs the isolated sandbox (design step 5) because it runs client code.
+
 ## 2026-11-23 · Step 3: Database and Access control agents (PR #4, merged)
 Design build-order step 3. The first agents that investigate code themselves, through clearward-tools.
 

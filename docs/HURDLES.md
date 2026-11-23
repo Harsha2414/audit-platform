@@ -6,6 +6,20 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-23 · Semgrep evidence said "requires login"
+- **Problem:** found while reading a test's output: every Semgrep finding's evidence was the text `requires login`, so the Reviewer saw no code in it.
+- **Cause:** Semgrep OSS replaces the matched lines with that placeholder unless you're logged in to Semgrep.
+- **Fix:** read the matched line from the file ourselves (masked). `run_tests.py` fails if the placeholder appears.
+
+## 2026-11-23 · A test class that never ran
+- **Problem:** removing Triage's safety rules on purpose didn't fail any test.
+- **Cause:** the new unit-test class was appended after `unittest.main()`, so Python never reached it.
+- **Fix:** moved it above. **Lesson:** the mutation check (remove the rule, watch a test fail) caught this; a green run alone wouldn't have.
+
+## 2026-11-23 · Tests that passed for the wrong reason
+- The "Reviewer never sees Triage's note" check looked for a phrase that was also in the test app's own code comments, and checked a finding the Reviewer never receives. Fixed with unique markers on a finding the Reviewer does judge.
+- Fake APIs told agents apart by whether a request had tools; the Reviewer now has tools. They now identify agents by their instructions' first line.
+
 ## 2026-11-23 · Budgets from the design were guesses; a real repo ran them out
 - **Problem:** on Den (11 migrations, 32 tables) the Database agent hit its 80k token limit at turn 24, just before finishing; the Reviewer used 85k of 100k for 51 findings.
 - **Cause:** the design's per-agent budgets were set before any real run; the test app has 1 migration.

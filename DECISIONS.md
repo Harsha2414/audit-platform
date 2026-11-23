@@ -2,6 +2,18 @@
 
 Short records of code-level choices that are not obvious from the code. Newest first. Product and design decisions: [docs/design/decisions.md](docs/design/decisions.md).
 
+## 2026-11-23: Triage can only dismiss low-level scanner noise
+Triage marks; code decides. A `noise` mark dismisses only scanner findings proposed as Low or Info with no AI-directed text near them. Agent findings and anything Medium or higher go to the Reviewer, which never sees Triage's notes (independence). Duplicates merge into an existing finding, which keeps the higher severity.
+
+## 2026-11-23: The Reviewer reads code, but can't write
+The Reviewer runs with `read_excerpt` and `find_references` so it can follow helper functions instead of answering "needs review". It still answers with JSON that code applies (same rules as before); it never gets `set_verdict`, `add_finding` or `update_finding` in the harness.
+
+## 2026-11-23: Report Writer output is checked, and optional
+The Report Writer sees only approved findings (confirmed/likely). Fix prompts for other ids are dropped; a summary or action list that names another finding is rejected and the standard report is used. Its failure is a recorded gap, not an incomplete audit, because the standard report is complete without it.
+
+## 2026-11-23: The Fix agent waits for the sandbox
+It edits code and runs the client's tests, so it is built together with the isolated workspace and network allow-list (design step 5), never on the operator's Mac directly.
+
 ## 2026-11-23: Specialists run one after another for now
 The design says specialists run in parallel. Step 3 runs them in sequence (database, then access_control) because the audit state isn't thread-safe yet and two agents is little time to save. Parallel runs come with the queue/worker work (separate processes, the findings store is already file-locked).
 

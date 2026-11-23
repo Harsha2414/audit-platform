@@ -282,6 +282,18 @@ def _semgrep(repo, configs, timeout):
         return None, f"exit {code}: {(err or so).strip()[:160]}"
 
 
+def _semgrep_lines(repo, r, extra):
+    """Semgrep OSS returns "requires login" instead of the matched code; read the line from the file."""
+    lines = (extra.get("lines") or "").strip()
+    if lines and lines != "requires login":
+        return lines
+    path = r.get("path") or ""
+    full = path if os.path.isabs(path) else os.path.join(repo, path)
+    n = int(r.get("start", {}).get("line", 0) or 0)
+    src = read(full).splitlines() if os.path.isfile(full) else []
+    return src[n - 1].strip() if 0 < n <= len(src) else ""
+
+
 def engine_semgrep(repo, out, log):
     if not have("semgrep"):
         log.append("semgrep: not installed, code-pattern checks skipped (pip install semgrep)")
@@ -308,7 +320,7 @@ def engine_semgrep(repo, out, log):
             out.add(sev.get(extra.get("severity"), "Low"), "Code",
                     (extra.get("message") or rule_id).split("\n")[0][:150],
                     rel(repo, path) if os.path.isabs(path) else path,
-                    r.get("start", {}).get("line", 0), mask_text((extra.get("lines") or "").strip()[:160]),
+                    r.get("start", {}).get("line", 0), mask_text(_semgrep_lines(repo, r, extra)[:160]),
                     fix + (f" ({cwe})" if cwe else ""), "semgrep", "medium" if "registry" in label else "high")
 
 
@@ -832,8 +844,9 @@ def coverage_gaps(missing, offline):
 
 
 def render_report(name, repo, url, findings, summary, log, routes, gaps=()):
-    real = [f for f in findings if f.get("verdict") != "false_positive"]
+    real = [f for f in findings if f.get("verdict") not in ("false_positive", "duplicate")]
     fps = [f for f in findings if f.get("verdict") == "false_positive"]
+    dups = [f for f in findings if f.get("verdict") == "duplicate"]
     counts = {s: sum(1 for f in real if f["severity"] == s) for s in SEV_ORDER}
     today = dt.date.today().isoformat()
     L = [f"# Security Audit — {name}", "",
@@ -878,7 +891,11 @@ def render_report(name, repo, url, findings, summary, log, routes, gaps=()):
         L.append("")
     if fps:
         L += ["## Checked and dismissed", "", "Automated flags reviewed and found safe:", ""]
-        L += [f"- {f['title']} (`{f['file']}`)" for f in fps] + [""]
+        L += [f"- {f['title']} (`{f['file']}`)" + (" (dismissed by Triage as low-level noise)"
+              if f.get("reviewed_by") == "triage" else "") for f in fps] + [""]
+    if dups:
+        L += ["## Merged duplicates", ""]
+        L += [f"- {f['title']} (`{f['file']}`): {f.get('reviewer_note', '')}" for f in dups] + [""]
     L += ["## Method", "", "Automated checks: " + "; ".join(log) + ".", "",
           "**Coverage gaps:** " + ("; ".join(gaps) + "." if gaps else "none, all engines ran."), "",
           "Secrets are masked in this report. No found key was used or tested.", "",
