@@ -2,8 +2,8 @@
 """Score the agents on a fixture with a known answer key, using the REAL Anthropic API (costs money).
 
   cwkey                                   # load the API key into this terminal
-  python3 evals/run_evals.py              # default: fixture-agents, $10 cap
-  python3 evals/run_evals.py --budget 5 --keep
+  python3 evals/run_evals.py              # every answer key in evals/*.yaml, $10 cap each
+  python3 evals/run_evals.py --key evals/fixture-payments.yaml --budget 5 --keep
 
 Runs the full harness on a copy of the fixture (outside the repo), then checks every planted issue was
 found and no safe look-alike was flagged. Prints a score table and writes results to
@@ -56,17 +56,30 @@ def hits(findings, spots, max_sev=4):
 
 
 def main():
+    import glob
     ap = argparse.ArgumentParser()
-    ap.add_argument("--key", default=os.path.join(HERE, "evals", "fixture-agents.yaml"))
+    ap.add_argument("--key", action="append", help="answer key(s); default: every evals/*.yaml")
     ap.add_argument("--budget", type=float, default=10.0)
     ap.add_argument("--out", default=os.path.expanduser("~/clearward-evals"))
     ap.add_argument("--keep", action="store_true", help="keep the fixture copy too")
     a = ap.parse_args()
     if not os.environ.get("ANTHROPIC_API_KEY"):
         sys.exit("ANTHROPIC_API_KEY is not set. Run `cwkey` first.")
-    key = load_yaml(a.key)
+    keys = a.key or sorted(glob.glob(os.path.join(HERE, "evals", "*.yaml")))
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    work = os.path.join(a.out, stamp)
+    results = [run_one(k, a, os.path.join(a.out, stamp, os.path.splitext(os.path.basename(k))[0])) for k in keys]
+    if len(results) > 1:
+        print("\n==== All evals ====")
+        for r in results:
+            print(f"{r['fixture']:32} found {r['found']}/{r['total']}  false alarms {r['false_alarms']}  "
+                  f"${r['spend_usd'] or 0:.2f}  {r['status']}")
+        print(f"Total spend ${sum(r['spend_usd'] or 0 for r in results):.2f}")
+    return 0 if all(r["found"] == r["total"] and r["false_alarms"] == 0 for r in results) else 1
+
+
+def run_one(key_path, a, work):
+    key = load_yaml(key_path)
+    stamp = os.path.basename(os.path.dirname(work))
     repo = os.path.join(work, "repo")
     shutil.copytree(os.path.join(HERE, key["fixture"]), repo)
     scope = os.path.join(work, "scope.yaml")
@@ -120,7 +133,7 @@ done_when:
     print(f"\nResults and full trace: {work}")
     if not a.keep:
         shutil.rmtree(repo, ignore_errors=True)
-    return 0 if found == total and fps == 0 else 1
+    return result
 
 
 if __name__ == "__main__":

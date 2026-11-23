@@ -4,7 +4,8 @@ Every step runs on every audit, in this order, and is recorded in state.json so 
 audit resumes from the next unfinished step:
 
   secrets → code_patterns → dependencies → supabase → firebase → routes → live → number
-  → agent:database → agent:access_control → evidence_gate → review → contract_check → report
+  → agent:database → agent:access_control → agent:payments_ai → agent:triage → triage_rules
+  → evidence_gate → review → contract_check → write_summary (Report Writer) → report
 
 Exit codes: 0 complete, no Critical/High · 1 complete with Critical/High · 2 incomplete
             3 stopped (budget cap) · 4 bad contract/config
@@ -16,14 +17,15 @@ import re
 import subprocess
 import sys
 
-from . import config, contract_check, reviewer, specialists
+from . import config, contract_check, report_writer, reviewer, specialists, triage
 from .budget import AgentLimitExceeded, Budget, BudgetExceeded
 from .llm import LLMError
 from .state import AuditState
+from .toolbox import ToolBox
 
 ENGINE_STEPS = ["secrets", "code_patterns", "dependencies", "supabase", "firebase"]
 GRAPH = (ENGINE_STEPS + ["routes", "live", "number"] + [f"agent:{n}" for n in specialists.SPECIALISTS]
-         + ["evidence_gate", "review", "contract_check", "report"])
+         + ["agent:triage", "triage_rules", "evidence_gate", "review", "contract_check", "write_summary", "report"])
 
 
 def _slug(s):
@@ -167,6 +169,14 @@ def run(A, args):
                                f"{rec['tool_calls']} tool calls")
                 out = _restore_findings(A, st.load_findings())
                 save()
+            elif step == "triage_rules":
+                def _ex(f):
+                    p = os.path.join(repo, f.get("file") or "")
+                    return A.snippet(p, max(1, int(f.get("line") or 1)), 12) if f.get("file") and os.path.isfile(p) else ""
+                n = triage.apply(out.items, st, _ex)
+                log.append(f"triage: {n['duplicate']} duplicates merged, {n['noise']} low-level noise dismissed, "
+                           f"{n['refused']} marks refused by code rules")
+                save()
             elif step == "evidence_gate":
                 kept, rejected = contract_check.evidence_gate(out.items)
                 out.items = kept
@@ -185,7 +195,10 @@ def run(A, args):
                     rcfg = agents_cfg["agents"].get("reviewer", {})
                     ctx = {"repo": repo, "here": A.HERE, "model": rcfg.get("model", "claude-opus-5-5"),
                            "max_tokens": int(rcfg.get("max_tokens", 8000)), "budget": budget, "state": st,
-                           "snippet": A.snippet}
+                           "snippet": A.snippet, "max_turns": int(rcfg.get("max_turns", 12))}
+                    read_only = [t for t in rcfg.get("tools", []) if t in ("read_excerpt", "find_references")]
+                    if read_only:  # the Reviewer reads code but never writes findings or verdicts through tools
+                        ctx["toolbox"] = ToolBox(A, repo, st, "reviewer", read_only)
                     try:
                         reviewer.review(out.items, ctx)
                         reviewed = True
@@ -206,6 +219,19 @@ def run(A, args):
                 st.data["complete"] = complete
                 st.data["incomplete_reasons"] = reasons
                 save()
+            elif step == "write_summary":
+                wcfg = agents_cfg["agents"].get("report_writer")
+                if wcfg and config.ai_allowed(contract) and os.environ.get("ANTHROPIC_API_KEY"):
+                    try:
+                        report_writer.run(A, repo, out.items, st, budget, wcfg)
+                    except AgentLimitExceeded as e:
+                        st.data["report_writer"] = {"status": "token_limit", "problems": [str(e)]}
+                    rw = st.data.get("report_writer", {})
+                    log.append(f"report writer: {rw.get('status')}")
+                    if rw.get("status") not in ("used", "skipped"):
+                        st.data["gaps"].append("founder summary and fix prompts not written "
+                                               f"({rw.get('status')}); the standard report is complete without them")
+                save()
             elif step == "report":
                 _write_report(A, st, contract, out.items, missing, agents_cfg, args)
             st.mark_done(step)
@@ -216,7 +242,7 @@ def run(A, args):
         print(f"\nSTOPPED: {e}. State saved in {st.dir}; a human decides whether to continue.", file=sys.stderr)
         return 3
 
-    real = [f for f in out.items if f.get("verdict") != "false_positive"]
+    real = [f for f in out.items if f.get("verdict") not in ("false_positive", "duplicate")]
     crit_high = sum(1 for f in real if f["severity"] in ("Critical", "High"))
     if st.data.get("complete"):
         st.set_status("awaiting_approval")
@@ -246,6 +272,19 @@ def _write_report(A, st, contract, findings, missing, agents_cfg, args, stopped=
     header = [f"> Audit status: {status}"]
     if needs:
         header.append(f"> Needs human review before delivery: {', '.join(needs)}")
+    rw = (st.data.get("report_writer") or {}).get("result")
+    if rw:
+        header += ["", "## What this means for you", "", rw["executive_summary"], ""]
+        if rw["top_actions"]:
+            header += ["**Do this first:**", ""] + [f"{i}. {a}" for i, a in enumerate(rw["top_actions"], 1)]
+        for fid, prompt in rw["fix_prompts"].items():  # fix prompt at the end of each finding's section
+            i = text.find(f"\n### {fid}. ")
+            if i == -1:
+                continue
+            nxt = [k for k in (text.find("\n### ", i + 1), text.find("\n## ", i + 1)) if k != -1]
+            j = min(nxt) if nxt else len(text)
+            block = "**Fix prompt** (paste into your AI coding tool):\n\n```text\n" + prompt + "\n```\n"
+            text = text[:j].rstrip("\n") + "\n\n" + block + text[j:]
     lines = text.split("\n")
     lines[3:3] = header + [""]
     v = versions(A, agents_cfg)
@@ -265,6 +304,14 @@ def _write_report(A, st, contract, findings, missing, agents_cfg, args, stopped=
     os.makedirs(st.dir, exist_ok=True)
     with open(os.path.join(st.dir, "report.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
+    if rw and rw["fix_prompts"]:
+        fp = [f"# Fix prompts: {contract['app_name']}", "",
+              "Paste one prompt at a time into your AI coding tool, review its change, then re-test.", ""]
+        sev = {f["id"]: f["severity"] for f in findings}
+        for fid, prompt in rw["fix_prompts"].items():
+            fp += [f"## {fid} ({sev.get(fid, '')})", "", "```text", prompt, "```", ""]
+        with open(os.path.join(st.dir, "fix-prompts.md"), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(fp))
     st.data["versions"] = v
     st.data["report"] = os.path.join(st.dir, "report.md")
     st.save()

@@ -56,12 +56,12 @@ python3 mcp_server.py --repo ~/clients/acme-copy --audits-dir ~/audits-private -
 ```
 
 ## Specialist agents and evals
-In harness mode, two specialists run after the scanners: **Database** (RLS, policies, functions, storage, Firebase rules) and **Access control** (every route and server action: auth, ownership, roles, mass assignment). Their instructions are in `agents/`. They read code only through clearward-tools, add findings with exact evidence, and end with a summary of what they checked and couldn't check.
+In harness mode, three specialists run after the scanners: **Database** (RLS, policies, functions, storage, Firebase rules), **Access control** (every route and server action: auth, ownership, roles, mass assignment) and **Payments + AI** (prices, webhooks, credits, paid-API abuse). Then **Triage** merges duplicates and dismisses low-level scanner noise, the **Reviewer** (with read-only code tools) judges every finding, and the **Report Writer** adds a founder summary and fix prompts (`fix-prompts.md`). Their instructions are in `agents/`. They read code only through clearward-tools, add findings with exact evidence, and end with a summary of what they checked and couldn't check.
 
 Measure them with the real API (costs about a few dollars, capped):
 ```bash
 cwkey
-python3 evals/run_evals.py          # scores fixtures/fixture-agents against evals/fixture-agents.yaml
+python3 evals/run_evals.py          # scores every test app against its answer key in evals/
 ```
 Results go to `~/clearward-evals/<timestamp>/`, never into the repo.
 

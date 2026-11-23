@@ -30,6 +30,7 @@ def _read(*parts):
 
 # ------------------------------------------------------------------ fake Anthropic API
 FAKE = {"mode": "confirm", "requests": []}
+REVIEWER_HEAD = _read(HERE, "agents", "reviewer.md").splitlines()[0]
 
 
 class FakeAnthropic(BaseHTTPRequestHandler):
@@ -47,7 +48,8 @@ class FakeAnthropic(BaseHTTPRequestHandler):
         usage = {"input_tokens": 1000, "output_tokens": 200}
         if mode == "expensive":
             usage = {"input_tokens": 1000, "output_tokens": 2_000_000}  # $40 on Opus: over the $25 cap
-        if "tools" in body:  # a specialist agent: finish at once with the required summary (no new findings)
+        system = body["system"][0]["text"]
+        if "tools" in body and not system.startswith(REVIEWER_HEAD):  # specialist or triage: finish at once
             FAKE.setdefault("specialist_calls", []).append(body)
             text = json.dumps({"area_present": True, "checked": ["routes"], "not_checked": [], "summary": "ok"})
             return self._reply({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn", "usage": usage})

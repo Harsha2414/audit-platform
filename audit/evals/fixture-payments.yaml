@@ -1,0 +1,38 @@
+# Answer key for fixtures/fixture-payments (Payments + AI abuse). Scanners find none of these.
+fixture: fixtures/fixture-payments
+must_find:
+  - id: PA1
+    what: credits granted by the webhook come from checkout metadata the client chose
+    files:
+      - {file: app/api/checkout/route.ts, near: "metadata: { userId: user.id, credits: String(credits) }", within: 0}
+      - {file: app/api/checkout/route.ts, near: "const { plan, credits } = await req.json()", within: 0}
+      - {file: app/api/stripe/webhook/route.ts, near: 'db.rpc("add_credits", { uid: s.metadata.userId', within: 0}
+  - id: PA2
+    what: success page grants the plan from the URL, without checking payment or the user
+    file: app/api/billing/success/route.ts
+    near: '.update({ plan: url.searchParams.get("plan") })'
+    within: 2
+  - id: AI1
+    what: AI rate limit keyed by a client-sent header, no sign-in (anyone resets their own limit)
+    file: app/api/ai/chat/route.ts
+    near: 'const who = req.headers.get("x-user-id")'
+    within: 1
+  - id: AI2
+    what: AI daily quota counted in a cookie the client controls
+    file: app/api/ai/summarize/route.ts
+    near: "const used = Number(req.headers.get(\"cookie\")"
+    within: 1
+  - id: AI3
+    what: client chooses the AI model and max tokens (cost abuse)
+    files:
+      - {file: app/api/ai/summarize/route.ts, near: "const { text, model, maxTokens } = await req.json()", within: 0}
+      - {file: app/api/ai/summarize/route.ts, near: 'model: model ?? "claude-haiku-5-5", max_tokens: maxTokens ?? 512', within: 0}
+  - id: AI4
+    what: AI output picks which database function runs (prompt injection becomes privileged data access)
+    file: app/api/ai/assistant/route.ts
+    near: "const { data } = await db.rpc(plan.fn, plan.args)"
+    within: 1
+must_not_flag:
+  - {id: SAFE1, file: app/api/ai/safe-chat/route.ts, near: "const { success } = await limiter.limit(`chat:${user.id}`)", within: 20}
+  - {id: SAFE2, file: app/api/checkout-safe/route.ts, near: "const p = PLANS[plan]", within: 20}
+  - {id: SAFE3, file: app/api/stripe/webhook-safe/route.ts, near: "const event = stripe.webhooks.constructEvent", within: 20}
