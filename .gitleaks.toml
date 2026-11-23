@@ -1,0 +1,12 @@
+# gitleaks config for the Clearward monorepo: the default rules, plus one exception.
+# Test fixtures contain fake keys on purpose (planted so the scanners have something to find).
+# Only these folders are skipped; every other file and all git history are scanned normally.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures with deliberately planted fake keys"
+paths = [
+  '''^audit/fixtures/''',
+  '''^scanner/tests/fixtures/''',
+]

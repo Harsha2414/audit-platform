@@ -1,0 +1,43 @@
+# Architecture
+
+```
+                 scanner/vibeaudit.py   (the engine: secret rules, masking, live-site + repo scanning)
+                    │  copied by the sync script (never edited in place)
+          ┌─────────┴──────────┐
+          ▼                    ▼
+ web/api/_vibeaudit.py   audit/_vibeaudit.py
+          │                    │
+ web/api/scan.py         audit/audit.py
+ free passive scan       Full Audit agent (paid, with written permission)
+```
+
+## scanner/ (engine + CLI)
+- `vibeaudit.py`: one file, Python standard library only.
+  - `SECRET_RULES`: regex rules with severity, e.g. OpenAI/Stripe/AWS keys, Supabase `service_role`, `sb_secret_` (Critical), `sb_publishable_` (Info).
+  - `mask()`: first 6 + last 4 characters; values of 12 characters or fewer show at most 2, 4 or fewer show `***`.
+  - `scan_site()`: passive live scan: HTML, same-site pages, JS bundles (Next.js manifest, Vite and webpack chunks), security headers, CORS, Supabase/Firebase detection. `--probe-files` is opt-in and needs permission.
+  - `scan_repo()`: files + git history.
+  - `scan_list()`: passive scan of many sites with a `--delay` between them; writes `reports/summary.md`.
+  - `fetch()`: the single network function. Embedders replace it (see web/).
+- Reports go to `scanner/reports/` (git-ignored).
+
+## web/ (website + free scan, Vercel)
+- `index.html`: the single-page site, no build step.
+- `api/scan.py`: Vercel Python function `GET /api/scan?url=...&verify=1`.
+  - Replaces the engine's `fetch` with `safe_fetch`, which resolves the host once, rejects private/internal addresses and non-80/443 ports, and connects to the checked IP (DNS-rebinding safe; TLS still verifies the hostname). Redirects are re-checked; verification never follows redirects to other domains.
+  - One deadline per request, chunked reads, per-IP rate limit (in memory, per instance).
+  - Without ownership verification it returns counts and issue names only. After the owner adds a meta tag or `/.well-known/clearward.txt` token (HMAC of the domain with `CLEARWARD_SECRET`), it returns locations and masked evidence.
+  - Refuses to run without `CLEARWARD_SECRET` unless `ALLOW_PRIVATE=1` (local dev only).
+- `dev_server.py`: local preview on http://localhost:3000.
+- Deploying from this monorepo: set the Vercel project's Root Directory to `web/`.
+
+## audit/ (Full Audit agent)
+- `audit.py <repo> --name <client>` works on a copy of the client repo and writes `reports/<client>/report.md` + `findings.json`.
+- Engines: gitleaks (secrets + history), semgrep (bundled rules in `rules/` + registry packs), osv-scanner / npm audit (dependencies), plus the built-in engine for secrets and the live site. `--check` reports MISSING / BROKEN engines.
+- Own checks: Supabase RLS and policies, Firebase rules, API route map (Next.js, Express, Supabase edge functions, Vercel Python, Flask, FastAPI, Django) with auth / admin / AI rate-limit flags, Stripe webhooks and client-side prices.
+- `--ai` sends masked findings to Claude for triage, only with client consent.
+- Tests: `tests/run_tests.py` runs against `fixtures/` (planted fake keys and bad patterns).
+
+## Data and secrets
+- Found secrets are never used or tested, and are masked everywhere (terminal, JSON, reports, logs, AI prompts).
+- Lead lists and reports are git-ignored. `CLEARWARD_SECRET` and `.env` files are never committed.

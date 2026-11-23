@@ -1,0 +1,24 @@
+# Clearward audit platform
+
+Clearward finds security holes in AI-built ("vibe-coded") web apps. This repo holds all three parts of the product.
+
+| Folder | What it is | Was |
+|---|---|---|
+| `scanner/` | The scanner engine and its CLI (`scan-site`, `scan-list`, `scan-repo`). Single source of truth for the engine. | `vibeaudit` |
+| `web/` | The website and the free passive scan API (`/api/scan`), deployed on Vercel. | `clearward` |
+| `audit/` | The Full Audit agent: turns a client repo into a client-ready report (gitleaks, semgrep, osv-scanner, built-in engine). | `clearward-audit` |
+
+Each folder keeps its own README, CLAUDE.md (safety rules) and tests, and its full git history (imported with `git subtree`).
+
+- How the parts fit together: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Why things are the way they are: [DECISIONS.md](DECISIONS.md)
+
+## Tests
+```bash
+cd scanner && python3 tests/test_engine.py   # when present (see DECISIONS.md, engine-sync)
+cd web     && python3 tests/test_scan.py
+cd audit   && python3 tests/run_tests.py
+```
+
+## Secret scanning
+Run `gitleaks detect --source . --redact` from the repo root before pushing. `.gitleaks.toml` skips only the fixture folders, whose keys are fake on purpose.

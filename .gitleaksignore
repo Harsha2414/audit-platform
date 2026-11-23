@@ -1,0 +1,8 @@
+# gitleaks ignore list (one finding fingerprint per line: commit:file:rule:line).
+#
+# The fixture folders (audit/fixtures/, scanner/tests/fixtures/) hold fake keys on purpose.
+# They are excluded by path in .gitleaks.toml, because this file only accepts fingerprints
+# of single findings, not folders.
+#
+# Only add a fingerprint here for a confirmed fake value outside those folders, with a
+# comment saying why. Never add a real secret: rotate it and remove it from history instead.
