@@ -1,6 +1,15 @@
 # Decisions
 
-Short records of choices that are not obvious from the code. Newest first.
+Short records of code-level choices that are not obvious from the code. Newest first. Product and design decisions: [docs/design/decisions.md](docs/design/decisions.md).
+
+## 2026-11-23: Agents reach code only through clearward-tools
+`harness/toolbox.py` is the single gate (design §4). The walls are code: path confinement (incl. symlinks), read-only, masking on every output, 60-line excerpts, binary refusal, per-agent tool lists in `agents.yaml`. No specialist has `set_verdict`, and Triage can't add findings. `add_finding` checks that the quoted evidence is really in the file within 3 lines of the given line (an agent can't invent code), allows 2 tries, then drops the finding and records it in state. Findings are never deleted, only marked with a reason.
+
+## 2026-11-23: MCP server in plain Python
+`mcp_server.py` speaks MCP over stdio with the standard library only (initialize, tools/list, tools/call, ping), because the official `mcp` package needs Python 3.10+ and the operator's Mac may be older. One process = one agent role on one audit. It runs the same `ToolBox` code as the runner, so the walls can't differ between the two paths.
+
+## 2026-11-23: Private key bodies are masked
+`mask_text` now masks whole PEM private-key blocks and long base64 runs that mix digits with upper- and lower-case letters. Before this only the `BEGIN PRIVATE KEY` line was masked, so an excerpt starting inside a key embedded in code could show key material. `.env`-style files are shown as names only, values never.
 
 ## 2026-11-23: Harness mode is added next to the old CLI
 `audit.py --scope FILE` runs the harness (contract, state, Reviewer, budget, done check); without `--scope` the old one-shot CLI behaves exactly as before, so existing tests and habits keep working. The harness reuses the same scanner functions rather than copying them.

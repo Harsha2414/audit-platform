@@ -5,6 +5,6 @@
 - Do not send unmasked code or secrets to any API. --ai only with client consent.
 - When adding a check: add a fixture to fixtures/ (not tests/: semgrep skips it) with a bad and a safe example, run `python3 tests/run_tests.py`, then commit.
 - _vibeaudit.py is a synced copy of scanner/vibeaudit.py (monorepo root). Never edit it here: change scanner/vibeaudit.py, run `python3 sync_engine.py` in scanner/, then run `python3 tests/run_tests.py`.
-- Harness changes: run `python3 tests/test_harness.py` too. Never weaken or delete a test to make it pass; a new safety rule needs a test that fails when the rule is removed.
+- Harness or tool changes: run `python3 tests/test_harness.py` and `python3 tests/test_tools.py` too. Agents reach client code only through harness/toolbox.py; keep every wall there in code. Never weaken or delete a test to make it pass; a new safety rule needs a test that fails when the rule is removed.
 - AI verdicts never delete findings. Keep the code rules in harness/reviewer.py (injection, Critical/High dismissals) in code, not in prompts.
 - Harness state (`audits/`) holds client data: keep it outside the repo and never commit it.

@@ -66,3 +66,66 @@ def call(agent, model, system, user, budget, state, max_tokens=8000, timeout=600
             time.sleep(float(os.environ.get("CLEARWARD_RETRY_SECONDS", "5")))
     state.blocker(f"{agent}: API call failed twice or permanently ({last})")
     raise LLMError(last)
+
+
+def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, max_tokens=8000, timeout=600):
+    """Tool-use loop for one agent. Every tool request goes through toolbox.call (the walls live there).
+
+    Exits (harness): stops at max_turns, at the budget cap (BudgetExceeded), or after an API failure
+    (LLMError). A tool error is returned to the agent as an error result so it can correct itself;
+    the toolbox's own caps (e.g. 2 tries per finding) decide when to give up.
+    Returns {"text": final text, "turns": n, "tool_calls": n, "stopped": reason or ""}.
+    """
+    from .toolbox import ToolError, api_tools  # local import: toolbox imports reviewer, which imports llm
+
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        raise LLMError("ANTHROPIC_API_KEY not set")
+    messages = [{"role": "user", "content": user}]
+    tools = api_tools(toolbox.allowed)
+    calls = 0
+    for turn in range(1, max_turns + 1):
+        budget.check_before_call()
+        body = {"model": model, "max_tokens": max_tokens, "tools": tools, "messages": messages,
+                "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]}
+        resp, last = None, None
+        for attempt in (1, 2):
+            started = time.time()
+            try:
+                resp = _post(body, key, timeout)
+                break
+            except urllib.error.HTTPError as e:
+                last, transient = f"HTTP {e.code}", (e.code == 429 or e.code >= 500)
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                last, transient = f"network: {e}", True
+            state.trace("ai_error", agent=agent, model=model, turn=turn, attempt=attempt, error=last)
+            if not transient:
+                break
+            if attempt == 1:
+                time.sleep(float(os.environ.get("CLEARWARD_RETRY_SECONDS", "5")))
+        if resp is None:
+            state.blocker(f"{agent}: API call failed twice or permanently ({last})")
+            raise LLMError(last)
+        state.trace("ai_call", agent=agent, model=model, turn=turn, seconds=round(time.time() - started, 2),
+                    usage=resp.get("usage") or {}, stop_reason=resp.get("stop_reason"))
+        budget.record(agent, model, resp.get("usage") or {})  # may raise BudgetExceeded
+        content = resp.get("content") or []
+        messages.append({"role": "assistant", "content": content})
+        uses = [c for c in content if c.get("type") == "tool_use"]
+        if not uses:
+            text = "".join(c.get("text", "") for c in content if c.get("type") == "text")
+            return {"text": text, "turns": turn, "tool_calls": calls, "stopped": ""}
+        results = []
+        for u in uses:
+            calls += 1
+            try:
+                out, err = toolbox.call(u.get("name"), u.get("input") or {}), False
+            except ToolError as e:
+                out, err = f"ERROR: {e}", True
+            except Exception as e:  # a bug in a tool must not end the audit or leak a traceback to the model
+                state.trace("tool_crash", agent=agent, tool=u.get("name"), error=type(e).__name__)
+                out, err = f"ERROR: tool failed ({type(e).__name__})", True
+            results.append({"type": "tool_result", "tool_use_id": u.get("id"), "content": out, "is_error": err})
+        messages.append({"role": "user", "content": results})
+    state.blocker(f"{agent}: stopped after {max_turns} turns without finishing")
+    return {"text": "", "turns": max_turns, "tool_calls": calls, "stopped": f"max_turns ({max_turns})"}

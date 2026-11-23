@@ -6,6 +6,24 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-23 · Private key bodies weren't masked
+- **Problem:** found while testing `read_excerpt`. A private key pasted inside a code file (e.g. a template string in `lib/sign.ts`) only had its `-----BEGIN PRIVATE KEY-----` line masked; the base64 lines below it went out as-is. Same for the Reviewer's excerpts.
+- **Cause:** secret rules work on single matches; a PEM body is many plain base64 lines, and an excerpt can start in the middle of a key, without the BEGIN line.
+- **Fix:** `mask_text` masks whole PEM blocks and long base64 runs that mix digits with upper- and lower-case letters (paths and words don't). Test with a window that starts mid-key; it fails on the old code.
+- **Lesson:** test masking on excerpt windows, not just whole files.
+
+## 2026-11-23 · A safety wall with no test guarding it
+- **Problem:** removing the `.env` masking on purpose didn't fail any test.
+- **Cause:** the fixture `.env` only had key-shaped values, which the general masking hides anyway, so the test passed for the wrong reason.
+- **Fix:** the test adds plain values (`DB_PASSWORD=correcthorse42`) that only the `.env` wall protects.
+- **Lesson:** after writing a wall's test, delete the wall and watch the test fail. Done for all six tool walls.
+
+## 2026-11-23 · `.env` masking hid the names too
+- **Cause:** line numbers were added to the excerpt before masking, so `NAME=value` lines didn't match the pattern and the whole line was hidden. Safe, but agents need the names. **Fix:** the masker skips the line-number prefix.
+
+## 2026-11-23 · Step numbering mix-up
+- I called the specialist agents "step 2" in chat; the design's build order has the tool server first (agents use it). Followed the design: step 2 = tools, step 3 = Database + Access control agents.
+
 ## 2026-11-23 · Two PRs edited the same file
 - **Problem:** PR #1 (engine sync) and PR #2 (harness) both added rules to the end of `audit/CLAUDE.md`, so whichever merged second would conflict.
 - **Fix:** merged `engine-sync` into the harness branch, kept both sets of rules, re-ran every suite (scanner, web, audit regression, harness, sync `--check`, gitleaks). Merge PR #1 first, then PR #2.
