@@ -8,6 +8,7 @@ that IP are sent to a local test server on 127.0.0.1.
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import socket
 import ssl
@@ -39,6 +40,7 @@ def load_scan(**env):
 
 scan = load_scan(CLEARWARD_SECRET="test-secret")
 TOKEN_VERIFIED = scan.token_for("verified.test")
+FAKE_SB_SECRET = "sb_secret_" + "Hq7TzW2mKv9LcR4pXn8BfJ3dYs6Ge1Ua"  # fake key, built here so the file isn't a key
 
 
 class Site(BaseHTTPRequestHandler):
@@ -48,6 +50,10 @@ class Site(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0]
         Site.hits.append((host, self.path))
         p = self.path
+        if p == "/keypage":
+            return self._body('<html><script src="/assets/keys.js"></script></html>')
+        if p == "/assets/keys.js":
+            return self._body('const admin = "%s";' % FAKE_SB_SECRET)
         if p == "/redir-evil":
             return self._redirect("http://evil.test/secret")
         if p == "/redir-rebind":
@@ -384,6 +390,27 @@ class T7IpRateLog(Base):
         self.assertIn("evil.test", log)
         self.assertNotIn("SUPERSECRET123", log)
         self.assertNotIn("/private/path", log)
+
+
+class T8EngineThroughScan(Base):
+    def test_supabase_secret_key_is_critical_and_masked_in_api_output(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            out = scan.run_scan("http://start.test/keypage", True)
+        hits = [f for f in out["findings"] if f["title"].startswith("Supabase secret key")]
+        self.assertEqual(len(hits), 1, out)
+        self.assertEqual(hits[0]["severity"], "Critical")
+        self.assertEqual(hits[0]["evidence"], FAKE_SB_SECRET[:6] + "..." + FAKE_SB_SECRET[-4:])
+        self.assertNotIn(FAKE_SB_SECRET, json.dumps(out))
+
+    def test_unverified_output_has_issue_name_but_no_evidence(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            out = scan.run_scan("http://start.test/keypage", False)
+        self.assertIn("Supabase secret key (sb_secret_)", [c["issue"] for c in out["categories"]])
+        self.assertNotIn("findings", out)
+        body = json.dumps(out)
+        self.assertNotIn(FAKE_SB_SECRET, body)
+        self.assertNotIn(FAKE_SB_SECRET[:6] + "..." + FAKE_SB_SECRET[-4:], body)  # not even masked evidence
+        self.assertNotIn("keys.js", body)  # no locations before verification
 
 
 if __name__ == "__main__":

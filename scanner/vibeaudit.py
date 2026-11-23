@@ -4,15 +4,19 @@ vibeaudit - security scanner for AI-built ("vibe-coded") web apps.
 
 Commands
   scan-repo <path>   Scan a local repo (files + git history) for secrets and risky patterns.
-  scan-site <url>    Passive scan of a live site: JS bundles for exposed keys, security
-                     headers, CORS. Only fetches what any browser visitor downloads.
+  scan-site <url>    Passive scan of a live site: crawls public same-site links, reads every JS
+                     bundle (incl. Next.js build manifest + lazy chunks) for exposed keys,
+                     security headers, CORS. Only fetches what a browser visitor could load.
   scan-list <file>   Run scan-site on every URL in a file (one per line, # for comments).
                      Writes reports/<domain>/scan.md + scan.json and reports/summary.md.
-                     Waits --delay seconds between sites (default 2.5).
+                     Waits --delay seconds between sites (default 2.5). Passive only.
 
 Options
   --report FILE      Also write a Markdown findings table for the client report.
   --json FILE        Also write findings as JSON.
+  --max-pages N      (scan-site) Pages to crawl, default 15.
+  --max-scripts N    (scan-site) JS files to read, default 150.
+  --delay S          (scan-list) Seconds to wait between sites, default 2.5.
   --no-history       (scan-repo) Skip git history.
   --probe-files      (scan-site) Also request /.env, /.git/config. Only with permission.
 
@@ -31,13 +35,13 @@ import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
-USER_AGENT = "vibeaudit/0.1 (passive security check)"
+USER_AGENT = "vibeaudit/0.2 (passive security check)"
 MAX_BYTES = 8 * 1024 * 1024
 SEV_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3, "Info": 4}
 
 # (id, title, regex, severity, fix)
 SECRET_RULES = [
-    ("openai-key", "OpenAI API key", r"sk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}", "Critical",
+    ("openai-key", "OpenAI API key", r"(?<![A-Za-z0-9])sk-(?!ant-)(?:proj-|svcacct-)?(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{20,}", "Critical",
      "Call OpenAI from a server route; rotate the key at platform.openai.com."),
     ("anthropic-key", "Anthropic API key", r"sk-ant-[A-Za-z0-9_\-]{20,}", "Critical",
      "Move the call server-side; rotate the key in the Anthropic Console."),
@@ -67,6 +71,14 @@ SECRET_RULES = [
     ("db-url", "Database URL with password",
      r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s:'\"/]+:[^\s@'\"]+@[^\s'\"]+", "Critical",
      "Change the database password and keep the URL in server env vars only."),
+    # Supabase's newer API keys. sb_secret_ works like service_role (bypasses RLS); sb_publishable_
+    # replaces the anon key and is meant to be in the browser.
+    ("supabase-secret-key", "Supabase secret key (sb_secret_)", r"\bsb_secret_[A-Za-z0-9_\-]{20,}", "Critical",
+     "This key bypasses Row Level Security, like service_role. Delete it in Supabase (Settings > API Keys), "
+     "create a new one, and use it only in server code."),
+    ("supabase-publishable-key", "Supabase publishable key (sb_publishable_)", r"\bsb_publishable_[A-Za-z0-9_\-]{20,}",
+     "Info", "Public by design (it replaces the anon key). With permission: confirm RLS is enabled on every table "
+     "and policies restrict rows to their owner."),
     ("generic-secret", "Hard-coded secret-looking value",
      r"(?i)\b(?:api[_-]?secret|client[_-]?secret|secret[_-]?key|private[_-]?key|auth[_-]?token|access[_-]?token)"
      r"\s*[:=]\s*['\"][A-Za-z0-9_\-\.]{16,}['\"]", "High",
@@ -228,7 +240,7 @@ def scan_git_history(repo, out):
 class AssetParser(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.scripts, self.inline = [], []
+        self.scripts, self.inline, self.links = [], [], []
         self._in_script = False
 
     def handle_starttag(self, tag, attrs):
@@ -241,6 +253,8 @@ class AssetParser(HTMLParser):
         elif tag == "link" and a.get("href") and (a.get("rel") or "") in ("modulepreload", "preload") \
                 and a["href"].split("?")[0].endswith(".js"):
             self.scripts.append(a["href"])
+        elif tag == "a" and a.get("href"):
+            self.links.append(a["href"])
 
     def handle_endtag(self, tag):
         if tag == "script":
@@ -258,13 +272,54 @@ def fetch(url, headers=None, method="GET"):
             return resp.status, dict(resp.headers), resp.read(MAX_BYTES).decode("utf-8", errors="ignore")
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers or {}), ""
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        print(f"  ! {url}: {e}", file=sys.stderr)
+        return 0, {}, ""
 
 
-def scan_site(url, max_scripts=40, probe_files=False):
+SKIP_LINK_RE = re.compile(r"(?i)(logout|signout|sign-out|log-out|delete|unsubscribe|\.(png|jpe?g|gif|svg|webp|pdf|zip|mp4|mp3|ico|css|xml|txt)$)")
+# chunk paths in HTML, RSC flight data (often JSON-escaped), and bundles
+CHUNK_RE = re.compile(r"((?:/_next/)?static/(?:chunks|[A-Za-z0-9_\-]{6,}/pages|css)/[A-Za-z0-9_\-/\.\[\]%@~]+?\.js)")
+GENERIC_JS_RE = re.compile(r"[\"'](/?(?:assets|static/js|build|js)/[^\"'\s\\]+?\.js)[\"']")
+WEBPACK_MAP_RE = re.compile(r"\{((?:\d+:\"[0-9a-f]{8,20}\",?){2,})\}")
+
+
+def normalize_page(url):
+    u = urllib.parse.urlparse(url)
+    return urllib.parse.urlunparse((u.scheme, u.netloc, u.path or "/", "", u.query, ""))
+
+
+def chunk_urls_from_text(text, origin):
+    found = []
+    t = text.replace("\\/", "/").replace('\\"', '"')
+    for m in CHUNK_RE.finditer(t):
+        path = m.group(1)
+        if not path.startswith("/_next/"):
+            path = "/_next/" + path.lstrip("/")
+        found.append(origin + path)
+    for m in GENERIC_JS_RE.finditer(t):
+        found.append(urllib.parse.urljoin(origin + "/", m.group(1)))
+    return found
+
+
+def webpack_runtime_chunks(js, origin):
+    """Next.js webpack runtime holds {chunkId:"hash"} for lazy chunks -> static/chunks/<id>.<hash>.js"""
+    if "static/chunks/" not in js:
+        return []
+    out = []
+    for m in WEBPACK_MAP_RE.finditer(js):
+        for pair in m.group(1).rstrip(",").split(","):
+            cid, h = pair.split(":")
+            out.append(f"{origin}/_next/static/chunks/{cid}.{h.strip(chr(34))}.js")
+    return out
+
+
+def scan_site(url, max_scripts=150, probe_files=False, max_pages=15):
     out = Findings()
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
-    origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(url))
+    parsed = urllib.parse.urlparse(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
     status, headers, html = fetch(url)
     print(f"  GET {url} -> {status}", file=sys.stderr)
     h = {k.lower(): v for k, v in headers.items()}
@@ -284,14 +339,25 @@ def scan_site(url, max_scripts=40, probe_files=False):
         out.add("Low", "Clickjacking protection missing", origin, "no X-Frame-Options / frame-ancestors",
                 "Add X-Frame-Options: DENY or CSP frame-ancestors 'self'.", "hdr-xfo")
 
-    # CORS reflection test (harmless: just a header)
+    # CORS test (harmless: just an Origin header)
     _, ch, _ = fetch(url, headers={"Origin": "https://evil.example"})
     chl = {k.lower(): v for k, v in ch.items()}
     aco = chl.get("access-control-allow-origin")
-    if aco in ("*", "https://evil.example"):
-        sev = "High" if aco != "*" and chl.get("access-control-allow-credentials") == "true" else "Medium"
-        out.add(sev, "CORS allows any origin", origin, f"Access-Control-Allow-Origin: {aco}",
-                "Allow only your own domains.", "cors-site")
+    creds = chl.get("access-control-allow-credentials", "").lower() == "true"
+    if aco == "https://evil.example":
+        if creds:
+            out.add("High", "CORS reflects any origin with credentials", origin,
+                    "ACAO reflects Origin + Allow-Credentials: true",
+                    "Any website can make logged-in requests and read the response. Allow only your own domains.",
+                    "cors-site")
+        else:
+            out.add("Medium", "CORS reflects any origin", origin, "ACAO reflects the request Origin",
+                    "Allow only your own domains; check API routes return no private data without credentials.",
+                    "cors-site")
+    elif aco == "*":
+        out.add("Low", "CORS allows any origin (no credentials)", origin, "Access-Control-Allow-Origin: *",
+                "Browsers send no cookies with '*', so only public data is readable. Fine for public content; "
+                "restrict it on API routes that use header tokens or IP-based access.", "cors-site")
 
     # Common accidentally-public files (opt-in: only with the owner's permission)
     for p in (("/.env", "/.env.local", "/.git/config") if probe_files else ()):
@@ -300,30 +366,72 @@ def scan_site(url, max_scripts=40, probe_files=False):
             out.add("Critical", f"Sensitive file publicly downloadable: {p}", origin + p, mask(body[:60]),
                     "Remove the file from the deployed output and rotate every secret in it.", "public-file")
 
-    # JS bundles
-    parser = AssetParser()
-    parser.feed(html)
-    texts = [("inline <script>", "\n".join(parser.inline)), (url + " (HTML)", html)]
-    srcs = []
-    for s in parser.scripts:
-        full = urllib.parse.urljoin(url, s)
-        if full not in srcs:
-            srcs.append(full)
-    seen = set()
-    while srcs and len(seen) < max_scripts:
-        s = srcs.pop(0)
-        if s in seen:
+    texts, srcs, seen_scripts = [], [], set()
+
+    def queue_script(u):
+        key = u.split("?")[0]
+        if key not in seen_scripts and all(x.split("?")[0] != key for x in srcs):
+            srcs.append(u)
+
+    def process_page(page_url, page_html, links_out):
+        parser = AssetParser()
+        try:
+            parser.feed(page_html)
+        except Exception:
+            pass
+        texts.append((f"{page_url} (inline <script>)", "\n".join(parser.inline)))
+        texts.append((f"{page_url} (HTML)", page_html))
+        for sc in parser.scripts:
+            queue_script(urllib.parse.urljoin(page_url, sc))
+        for c in chunk_urls_from_text(page_html, origin):
+            queue_script(c)
+        for ln in parser.links:
+            full = urllib.parse.urljoin(page_url, ln)
+            pu = urllib.parse.urlparse(full)
+            if pu.scheme in ("http", "https") and pu.netloc == parsed.netloc and not SKIP_LINK_RE.search(pu.path):
+                links_out.append(normalize_page(full))
+
+    # Crawl same-origin pages (only public links a visitor could click)
+    pages_seen, page_queue = {normalize_page(url)}, []
+    process_page(url, html, page_queue)
+    pages_scanned = 1
+    while page_queue and pages_scanned < max_pages:
+        pg = page_queue.pop(0)
+        if pg in pages_seen:
             continue
-        seen.add(s)
-        st, _, js = fetch(s)
-        print(f"  GET {s} -> {st} ({len(js)//1024} KB)", file=sys.stderr)
-        texts.append((s, js))
-        # follow same-origin dynamic chunks referenced inside bundles
-        if urllib.parse.urlparse(s).netloc == urllib.parse.urlparse(url).netloc:
-            for m in re.finditer(r"[\"'](/?(?:_next/static|assets|static/js)/[^\"'\s]+?\.js)[\"']", js):
-                c = urllib.parse.urljoin(origin + "/", m.group(1))
-                if c not in seen and c not in srcs:
-                    srcs.append(c)
+        pages_seen.add(pg)
+        st, ph, body = fetch(pg)
+        ctype = {k.lower(): v for k, v in ph.items()}.get("content-type", "")
+        print(f"  PAGE {pg} -> {st}", file=sys.stderr)
+        if st == 200 and "html" in ctype:
+            pages_scanned += 1
+            process_page(pg, body, page_queue)
+
+    # Next.js build manifest: lists chunks for every page-router route
+    for m in re.finditer(r"/_next/static/([A-Za-z0-9_\-]{6,})/_buildManifest\.js", "\n".join(t for _, t in texts) + "\n".join(srcs)):
+        queue_script(f"{origin}/_next/static/{m.group(1)}/_buildManifest.js")
+    for m in re.finditer(r'"buildId"\s*:\s*"([A-Za-z0-9_\-]{6,})"', html):
+        queue_script(f"{origin}/_next/static/{m.group(1)}/_buildManifest.js")
+
+    while srcs and len(seen_scripts) < max_scripts:
+        sc = srcs.pop(0)
+        key = sc.split("?")[0]
+        if key in seen_scripts:
+            continue
+        seen_scripts.add(key)
+        st, _, js = fetch(sc)
+        print(f"  GET {sc} -> {st} ({len(js)//1024} KB)", file=sys.stderr)
+        if st != 200:
+            continue
+        texts.append((key, js))
+        if urllib.parse.urlparse(sc).netloc == parsed.netloc:
+            for c in chunk_urls_from_text(js, origin):
+                queue_script(c)
+            if "/webpack-" in key or key.endswith("/webpack.js"):
+                for c in webpack_runtime_chunks(js, origin):
+                    queue_script(c)
+    if srcs:
+        print(f"  ! stopped at --max-scripts {max_scripts}; {len(srcs)} scripts not scanned", file=sys.stderr)
 
     supabase_projects = set()
     for where, text in texts:
@@ -333,7 +441,7 @@ def scan_site(url, max_scripts=40, probe_files=False):
         out.add("Info", "Supabase project detected", f"https://{p}.supabase.co", "anon key is public by design",
                 "With permission: confirm RLS is enabled on every table and policies restrict rows to their owner.",
                 "supabase-detected")
-    print(f"  scanned {len(seen)} script files", file=sys.stderr)
+    print(f"  scanned {pages_scanned} pages, {len(seen_scripts)} script files", file=sys.stderr)
     return out
 
 
@@ -371,7 +479,7 @@ def site_dir(url):
     return os.path.join("reports", re.sub(r"[^A-Za-z0-9.\-]", "_", host) or "unknown")
 
 
-def scan_list(path, max_scripts=40, delay=2.5):
+def scan_list(path, max_scripts=150, delay=2.5, max_pages=15):
     with open(path, encoding="utf-8") as fh:
         urls = [l.strip() for l in fh if l.strip() and not l.strip().startswith("#")]
     rows = []
@@ -381,7 +489,7 @@ def scan_list(path, max_scripts=40, delay=2.5):
         sys.stdout.flush()
         print(f"\n=== [{n}/{len(urls)}] {url}", file=sys.stderr)
         try:
-            res = scan_site(url, max_scripts)
+            res = scan_site(url, max_scripts, max_pages=max_pages)
         except Exception as e:
             err = f"{type(e).__name__}: {e}"
             print(f"  FAILED: {err}", file=sys.stderr)
@@ -427,12 +535,14 @@ def main():
     r.add_argument("--no-history", action="store_true")
     s = sub.add_parser("scan-site", help="passive scan of a live site")
     s.add_argument("url")
-    s.add_argument("--max-scripts", type=int, default=40)
+    s.add_argument("--max-scripts", type=int, default=150)
+    s.add_argument("--max-pages", type=int, default=15, help="same-site pages to crawl (public links only)")
     s.add_argument("--probe-files", action="store_true",
                    help="also request /.env and /.git/config (ONLY with written permission)")
     l = sub.add_parser("scan-list", help="scan-site every URL in a file (default passive mode only)")
     l.add_argument("file")
-    l.add_argument("--max-scripts", type=int, default=40)
+    l.add_argument("--max-scripts", type=int, default=150)
+    l.add_argument("--max-pages", type=int, default=15, help="same-site pages to crawl per site (public links only)")
     l.add_argument("--delay", type=float, default=2.5, help="seconds to wait between sites (default 2.5)")
     for p in (r, s):
         p.add_argument("--report")
@@ -442,11 +552,11 @@ def main():
     if a.cmd == "scan-list":
         if a.delay < 0:
             ap.error("--delay must be 0 or more")
-        sys.exit(1 if scan_list(a.file, a.max_scripts, a.delay) <= 1 else 0)
+        sys.exit(1 if scan_list(a.file, a.max_scripts, a.delay, a.max_pages) <= 1 else 0)
     if a.cmd == "scan-repo":
         target, res = a.path, scan_repo(a.path, history=not a.no_history)
     else:
-        target, res = a.url, scan_site(a.url, a.max_scripts, a.probe_files)
+        target, res = a.url, scan_site(a.url, a.max_scripts, a.probe_files, a.max_pages)
     print_findings(res, target)
     if a.report:
         write_report(res, target, a.report)

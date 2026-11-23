@@ -6,6 +6,19 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-23 · Two PRs edited the same file
+- **Problem:** PR #1 (engine sync) and PR #2 (harness) both added rules to the end of `audit/CLAUDE.md`, so whichever merged second would conflict.
+- **Fix:** merged `engine-sync` into the harness branch, kept both sets of rules, re-ran every suite (scanner, web, audit regression, harness, sync `--check`, gitleaks). Merge PR #1 first, then PR #2.
+- **Lesson:** when two branches are open at once, fold the earlier one into the later one before review, and run all suites, not just the ones you touched.
+
+## 2026-11-23 · Couldn't compare branches in the cloud copy
+- **Cause:** the repo was cloned shallow (1 commit), so `main..engine-sync` had no shared history.
+- **Fix:** `git fetch --unshallow`, then fetch the branch explicitly.
+
+## 2026-11-23 · `gh pr create` returned HTTP 403
+- **Cause:** GitHub's GraphQL API isn't available from cloud Claude Code sessions.
+- **Fix:** open PRs with the REST API: `gh api repos/<owner>/<repo>/pulls -f title=… -f head=… -f base=main -F body=@file.md`.
+
 ## 2026-11-23 · `--check` said Semgrep was BROKEN, but audits worked
 - **Problem:** `audit.py --check` reported `BROKEN semgrep timeout`, while the regression tests (which run Semgrep) passed.
 - **Cause:** `semgrep --version` checks online for a newer version. Behind a proxy that call hung ~98 seconds, past the 60-second health-check timeout. Scans already passed `--disable-version-check`; `--version` did not.
@@ -57,11 +70,17 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 - **Cause:** `pip install semgrep` put it in a user bin folder not on `PATH`; then `pysemgrep` (which `semgrep` calls) was missing from `PATH` too.
 - **Fix:** add the folder to `PATH` / symlink both `semgrep` and `pysemgrep`. `--check` now tells MISSING (not installed) apart from BROKEN (installed but fails) and shows the fix.
 
+## 2026-11-23 · OpenAI key rule flagged URLs as Critical
+- **Problem:** passive lead scans flagged a Bloomberg careers URL ("…Ri**sk-**Enterprise…") and NIST's "ai-ri**sk-**management-framework" as leaked OpenAI keys.
+- **Cause:** the rule matched `sk-` anywhere, even inside a word.
+- **Fix (PR #1):** no letter or digit allowed right before `sk-`, and the value must contain a digit. Both URLs are now must-not-match tests; fake keys with digits still match and stay masked.
+- **Lesson:** every false positive from a real scan becomes a test.
+
 ## 2026-11-20 · Terminal stuck at `quote>`
 - **Cause:** pasting rules text with an apostrophe into zsh opened an unfinished quote.
 - **Fix:** type `'` and Enter, or close the window. Write files with an editor or Claude Code, not by pasting text into the shell.
 - Also: Claude Code's first-run trust prompt defaults to "No, exit"; use the arrow keys to pick "Yes".
 
 ## Known, not fixed yet
-- **OpenAI key rule false positive:** matches `sk-` inside words like "ri**sk-**management". Fix is on the `engine-sync` branch (see /DECISIONS.md).
+- **Anthropic key rule** (`sk-ant-`) has the same shape the OpenAI rule had before its fix (could match inside words). No false positive seen yet; fix it the same way when one shows up.
 - **Vercel domain availability API returned 403** from the cloud workspace; domain was checked by hand.

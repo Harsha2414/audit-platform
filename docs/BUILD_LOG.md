@@ -4,6 +4,16 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 
 ---
 
+## 2026-11-23 · Engine sync (PR #1, branch `engine-sync`)
+- `scanner/vibeaudit.py` (v0.2) is the single source of truth; `scanner/sync_engine.py` copies it to `web/api/_vibeaudit.py` and `audit/_vibeaudit.py`; `--check` fails if a copy drifts.
+- Engine v0.2: crawls up to 15 same-site pages and up to 150 JS files (incl. Next.js build manifest and lazy chunks); CORS split into reflect-with-credentials (High), reflect (Medium), `*` (Low).
+- New rules: `sb_secret_` (Critical), `sb_publishable_` (Info).
+- OpenAI rule no longer matches `sk-` inside words; the two false-positive URLs from lead scans are now tests.
+- Tests: scanner 14, web 30, audit regression now also expects the Supabase keys and the planted OpenAI key.
+- The web free scan routes every engine request through its IP-pinned, deadline-limited fetcher, so the bigger crawl stays SSRF-safe and inside the 60s limit.
+
+PR #2 (step 1) has PR #1 merged in (one conflict in `audit/CLAUDE.md`, both sides kept). All suites pass together. Merge order: PR #1, then PR #2.
+
 ## 2026-11-23 · Step 1: audit harness (branch `feat/step1-harness`)
 
 Architecture step 1: turn `audit.py` from "a script that prints a report" into a harness that can be trusted to run a paid audit. Old CLI unchanged; harness mode is `--scope`.
@@ -48,7 +58,7 @@ Not in step 1 (next steps): the specialist agents (Triage, Database, Access cont
 ## 2026-11-23 · Monorepo `Harsha2414/audit-platform`
 Merged the three projects into one private repo with full history (`git subtree add`, no squash): `scanner/` (was vibeaudit), `web/` (was clearward), `audit/` (was clearward-audit). Root README, ARCHITECTURE.md, DECISIONS.md, `.gitleaks.toml` (fixtures excluded by path only). gitleaks clean; GitHub push protection did not block. Work happens on branches with PRs.
 
-Pending on the Mac: branch `engine-sync` (one v0.2 engine as source of truth, sync script with `--check`, `sb_secret_` / `sb_publishable_` rules, scanner tests, OpenAI-rule false-positive fix) to be pushed as its own PR.
+Engine-sync work from the Mac followed as PR #1 (above).
 
 ## 2026-11-23 · Architecture v5 and diagram
 13 design topics decided one by one, then scaling (A–H), the growth engine, and review round 3 (prompt-injection defense, trust & legal, own security, disputes, version stamping, outages, incomplete-audit policy). Recorded in `docs/design/`. Whiteboard diagram with 7 sections (growth engine, intake, queue & workers, harness, delivery, improve & observe, trust & legal).

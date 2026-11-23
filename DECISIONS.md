@@ -16,7 +16,7 @@ Semgrep runs with its version check and metrics off. The version check hung ~100
 
 ## 2026-11-23: One monorepo, histories kept
 Merged vibeaudit, clearward and clearward-audit into `scanner/`, `web/`, `audit/` with `git subtree add` (no squash), so each project's commits stay in `git log`. One repo makes it possible to change the engine and both of its users in a single commit.
-- Imported from each project's `main`. The `engine-sync` branches (single v0.2 engine, sync script, `sb_secret_` / `sb_publishable_` rules) were not merged yet and are not in this import. When they land, the sync script's target paths change to `web/api/_vibeaudit.py` and `audit/_vibeaudit.py`.
+- Imported from each project's `main`. The `engine-sync` branches (single v0.2 engine, sync script, `sb_secret_` / `sb_publishable_` rules) came in later through the monorepo's `engine-sync` branch, also with `git subtree merge` so their commits are kept; the sync script now targets `web/api/_vibeaudit.py` and `audit/_vibeaudit.py`.
 - Vercel deploys `web/` (Root Directory setting).
 
 ## 2026-11-23: Fixture keys are excluded from gitleaks by path
@@ -28,8 +28,8 @@ Fixtures plant fake keys so the scanners have something to find. `.gitleaks.toml
 ## 2026-11-23: Supabase new key formats
 `sb_secret_` keys bypass Row Level Security like `service_role`, so they are Critical. `sb_publishable_` keys (like the anon key) are public by design and only Info. gitleaks does not know these formats, so the built-in rules are what catch them.
 
-## 2026-11-23: Known false positive in the OpenAI key rule
-The OpenAI rule matches `sk-` inside words ("ri**sk-**management-framework"). Seen twice in passive lead scans. Planned fix: no letter or digit right before `sk-`, require a digit in the value, add both strings as must-not-match fixtures.
+## 2026-11-23: OpenAI key rule ignores `sk-` inside words
+The OpenAI rule matched `sk-` inside words ("ri**sk-**management-framework") and flagged two URLs as Critical in passive lead scans. The rule now needs no letter or digit right before `sk-` and at least one digit in the value (real keys are random and always have one). Both URLs are must-not-match tests in `scanner/tests/test_engine.py`. The Anthropic rule (`sk-ant-`) has the same shape but has not produced a false positive yet.
 
 ## 2026-11-22: Free scan pins the checked IP
 DNS rebinding could change the answer between the SSRF check and the connection. `web/api/scan.py` resolves once, checks every address, then connects to that exact IP while TLS still verifies the hostname. Only ports 80 and 443, no proxies, verification redirects stay on the same domain.
