@@ -27,7 +27,11 @@ Tests: `audit/tests/test_agents.py`, 6 tests, scripted fake API: an agent's find
 - The miss (DB4, public invoice bucket) was a **tool bug**: the agent found it, but `add_finding`'s duplicate check merged it into an unrelated finding 2 lines up. The agent said so in its summary. Fixed (see HURDLES).
 - Both agents tried to search plain text (`"use server"`, `invoice-pdfs`); `find_references` now accepts literal text (escaped, still no regex).
 - The Database agent also followed the service-role key into the routes and reported the access-control issues first; the Access control agent then confirmed each one with notes instead of filing duplicates. Coverage is right; the overlap is cheap at this size.
-- Answer key: DB3's window was wide enough to count the team-join finding too; tightened. Specialists run one after another for now; parallel runs come with the queue/worker work.
+- Answer key: DB3's window was wide enough to count the team-join finding too; tightened.
+
+**Eval 2 (after the fixes, 2026-11-23 14:41):** **8/8 found, 0 false alarms, $0.42** (Database $0.20 in 8 turns, Access control $0.11, Reviewer $0.11). Every finding confirmed by the Reviewer: 2 Critical (delete_account callable by anyone, deleteInvoice server action without auth), 7 High. Before/after: 7/8 → 8/8 at the same cost, so the change is kept.
+
+Still to do before merging step 3: one real repo the operator owns. Specialists run one after another for now; parallel runs come with the queue/worker work.
 
 ## 2026-11-23 · Step 2: tool layer `clearward-tools` (PR #3, merged)
 Design build order step 2. Agents (step 3+) will read code and write findings only through these tools.
