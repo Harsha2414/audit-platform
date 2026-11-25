@@ -6,6 +6,61 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-25 · An eval run failed with "HTTP 400" and no reason
+- **Problem:** the 4th payments eval run failed on every AI call after 10 good ones; the trace only said `HTTP 400`.
+- **Cause:** the code recorded the status code and dropped the API's error body, so "out of credits" looked the same as a bad request. Most likely an account limit (credit balance or the Console spend limit), given the timing.
+- **Fix:** keep the API's error type and message (masked); stop the audit as `stopped` on account limits so it can be resumed after topping up.
+- **Lesson:** always keep the other side's error message. A status code alone sends you guessing.
+
+## 2026-11-24 · A second problem hidden in a note, and a missing summary
+- **Problem:** payments eval run 2: AI3 written as "also, the user picks the model" inside a note on another finding; and the Payments + AI agent ended without its JSON summary, making the audit incomplete.
+- **Fix:** rule "a different problem always gets its own finding"; one reminder when the summary is missing (then it's recorded as `no_summary` with the agent's last reply kept, masked). Tests: a reminder recovers the summary; without it, exactly one reminder then incomplete.
+- **Lesson:** the same eval moved 5/6 → 5/6 with different misses. Run evals twice before trusting a change.
+
+## 2026-11-24 · Agents found the problem, the report didn't say it
+- **Problem:** the payments eval scored AI1 as missed: a rate limit keyed by the client header `x-user-id`.
+- **Cause:** both agents found it, but the rules said "don't repeat scanner findings; confirm with a note", so they put it in a note on the scanner's vaguer finding ("no visible auth check"). Notes never appeared in the report.
+- **Fix:** rule changed (file your own finding at the root-cause line when the scanner's title misses it; Triage merges duplicates), and approved findings now show "Specialist notes". Test added.
+- **Lesson:** the answer key measures what the founder will read, not what the agents knew. Keep it strict.
+
+## 2026-11-24 · Code that only failed on the operator's Mac (Python 3.9)
+- **Problem:** the combined real run crashed at once on the Mac: `SyntaxError: f-string expression part cannot include a backslash` in `report_writer.py`.
+- **Cause:** Python 3.12 allows backslashes inside f-string `{…}`; 3.9 (macOS default) doesn't. My "3.9 check" parsed the files with 3.12's parser (`ast.parse(feature_version=(3,9))`), which doesn't catch this.
+- **Fix:** moved the expression out of the f-string. Installed a real Python 3.9 in the workspace and ran every suite on it (all pass). Added GitHub Actions (`.github/workflows/tests.yml`) that compiles and tests everything on 3.9 and 3.12 on every push. `run_evals.py` now reports a crashed harness instead of crashing itself.
+- **Side issue:** compiling with 3.9 left `__pycache__` files inside the test fixtures, which tests then tried to read as text. Compile with `PYTHONPYCACHEPREFIX` set so caches never land in the repo.
+- **Lesson:** test on the exact runtime the operator uses, not a simulation of it.
+
+## 2026-11-24 · The sandbox couldn't write the work copy on Linux
+- **Problem:** CI (Linux) failed the real-Docker test: `touch: /work/ok: Permission denied`. It passed on the Mac because Docker Desktop maps file permissions loosely; on a Linux host every fix would have failed, which matters when audits move to cloud workers.
+- **Cause:** the container always ran as user 10001, while the work copy belongs to whoever runs the audit.
+- **Fix:** run as the (non-root) user who owns the work copy; if the audit runs as root, use 10001 and give the work copy to it. Never root inside the container (test fails if it is). Git gets `safe.directory` for that one work copy.
+- **Lesson:** CI on Linux caught what the Mac hid. Test on both kinds of host.
+
+## 2026-11-24 · Semgrep crashed on a fresh Python 3.9 install
+- **Cause:** Semgrep imports `pkg_resources`, which only exists if `setuptools` is installed; new virtual environments don't include it. The audit reported "semgrep failed" and the regression test went red, as designed.
+- **Fix:** CI installs `setuptools<81` with Semgrep. If `--check` is OK but an audit says "semgrep failed … pkg_resources", run `pip3 install "setuptools<81"`.
+
+## 2026-11-24 · `--build-sandbox` looked frozen
+- **Cause:** Docker's output was captured and printed only at the end (3–5 minutes on the first build). **Fix:** progress is shown live.
+
+## 2026-11-23 · Couldn't find the API key in the Anthropic Console
+- **Cause:** the key-creation flow offers several ways to connect; choosing **CLI** signs the Mac in with the `ant` tool and never shows a key. Our tool calls the API directly and needs a real key.
+- **Fix:** Settings → API keys → Create key → pick **API key**. The key is shown once; copy it straight into Keychain. Written up in [OPERATOR_SETUP.md](OPERATOR_SETUP.md).
+
+## 2026-11-23 · `cwkey` printed `key loaded: securit...`
+- **Cause:** at Keychain's `password data for new item:` prompt the `security add-generic-password` command itself was pasted instead of the key, so the "key" stored was the command.
+- **Fix:** `security delete-generic-password -a "$USER" -s clearward-anthropic`, then add again and paste the key. `cwkey` shows the first 7 characters so this is visible at once (a real key starts `sk-ant-`).
+
+## 2026-11-23 · A failed fix attempt poisoned the next one
+- **Problem:** in tests, attempt 1 broke the build; attempt 2 couldn't find the code it wanted to change because attempt 1's broken edit was still there.
+- **Fix:** every attempt starts from the original code (`git reset --hard` + `git clean` in the work copy, installed dependencies kept); the agent is told its previous change was undone and why.
+
+## 2026-11-23 · Fix safeguards that no test guarded
+- "Install with scripts off" was only tested for projects without a lockfile (`npm install`), not `npm ci`; "the finding must stop reproducing" had no test where tests and the reviewer passed but the hole was still there. Both added; found by removing each safeguard on purpose.
+
+## 2026-11-23 · No Docker daemon in the cloud workspace
+- The sandbox can't run here, so tests use a fake runner that records the exact `docker run` arguments (network, capabilities, mounts, user), and a real-Docker test runs on the operator's Mac (skipped where Docker isn't running).
+
 ## 2026-11-23 · Semgrep evidence said "requires login"
 - **Problem:** found while reading a test's output: every Semgrep finding's evidence was the text `requires login`, so the Reviewer saw no code in it.
 - **Cause:** Semgrep OSS replaces the matched lines with that placeholder unless you're logged in to Semgrep.
@@ -121,6 +176,12 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 - **Cause:** parallel writes to the same project raced.
 - **Fix:** write project docs one after the other.
 
+## 2026-11-23 · OpenAI key rule flagged URLs as Critical
+- **Problem:** passive lead scans flagged a Bloomberg careers URL ("…Ri**sk-**Enterprise…") and NIST's "ai-ri**sk-**management-framework" as leaked OpenAI keys.
+- **Cause:** the rule matched `sk-` anywhere, even inside a word.
+- **Fix (PR #1):** no letter or digit allowed right before `sk-`, and the value must contain a digit. Both URLs are now must-not-match tests; fake keys with digits still match and stay masked.
+- **Lesson:** every false positive from a real scan becomes a test.
+
 ## 2026-11-22 · DNS rebinding in the free scan (SSRF)
 - **Problem:** the scan checked that a hostname resolved to a public IP, then let the HTTP library resolve it again. An attacker's DNS could answer differently the second time (e.g. `127.0.0.1`).
 - **Fix:** resolve once, check every address, connect to that exact IP, keep TLS verifying the hostname, ports 80/443 only.
@@ -141,17 +202,15 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 - **Cause:** `pip install semgrep` put it in a user bin folder not on `PATH`; then `pysemgrep` (which `semgrep` calls) was missing from `PATH` too.
 - **Fix:** add the folder to `PATH` / symlink both `semgrep` and `pysemgrep`. `--check` now tells MISSING (not installed) apart from BROKEN (installed but fails) and shows the fix.
 
-## 2026-11-23 · OpenAI key rule flagged URLs as Critical
-- **Problem:** passive lead scans flagged a Bloomberg careers URL ("…Ri**sk-**Enterprise…") and NIST's "ai-ri**sk-**management-framework" as leaked OpenAI keys.
-- **Cause:** the rule matched `sk-` anywhere, even inside a word.
-- **Fix (PR #1):** no letter or digit allowed right before `sk-`, and the value must contain a digit. Both URLs are now must-not-match tests; fake keys with digits still match and stay masked.
-- **Lesson:** every false positive from a real scan becomes a test.
-
 ## 2026-11-20 · Terminal stuck at `quote>`
 - **Cause:** pasting rules text with an apostrophe into zsh opened an unfinished quote.
 - **Fix:** type `'` and Enter, or close the window. Write files with an editor or Claude Code, not by pasting text into the shell.
 - Also: Claude Code's first-run trust prompt defaults to "No, exit"; use the arrow keys to pick "Yes".
 
 ## Known, not fixed yet
-- **Anthropic key rule** (`sk-ant-`) has the same shape the OpenAI rule had before its fix (could match inside words). No false positive seen yet; fix it the same way when one shows up.
+- **Anthropic key rule** (`sk-ant-`) has the shape the OpenAI rule had before its fix (could match inside words). No false positive seen yet; fix it the same way when one shows up.
+- **Agent results vary between runs** on the same repo and on the same eval (Den: a Low found once, not the next time; payments eval: AI1 missed in run 1, AI3 in run 2). Mitigation today: human approval of every report. Planned: run each eval twice and track variance (design Scaling E).
+- **Specialists run one after another**, not in parallel (fine at today's size; parallel with the queue/workers).
+- **The macOS Python is 3.9 (end of life).** All code stays 3.9-compatible and CI checks it; moving the Mac to a newer Python (e.g. via Homebrew) would remove this constraint.
+- **CI warns that Node 20 actions are deprecated** (checkout, setup-uv); harmless now, bump the action versions when new ones are out.
 - **Vercel domain availability API returned 403** from the cloud workspace; domain was checked by hand.

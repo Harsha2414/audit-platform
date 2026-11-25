@@ -106,11 +106,26 @@ class Fake(BaseHTTPRequestHandler):
                                              "owasp": "A01:2021", "cwe": "CWE-639", "explanation": "x",
                                              "fix": "add an owner check"} for i in ids]})
             return self.reply([{"type": "text", "text": text}], usage)
+        if plan in ("no_credit", "bad_request"):
+            msg = ("Your credit balance is too low to access the Anthropic API." if plan == "no_credit"
+                   else "messages: text content blocks must be non-empty")
+            out = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": msg}}).encode()
+            self.send_response(400)
+            self.send_header("content-length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         if plan == "expensive":
             usage = {"input_tokens": 800, "output_tokens": 2_000_000}
             return self.reply([summary()], usage)
         if plan == "prose":
             return self.reply([{"type": "text", "text": "All good, nothing to report here."}], usage)
+        if plan == "prose_then_json":
+            last = body["messages"][-1]["content"]
+            last = last if isinstance(last, str) else "".join(c.get("text", "") for c in last if isinstance(c, dict))
+            if "did not contain the required JSON" in last:
+                return self.reply([summary()], usage)
+            return self.reply([{"type": "text", "text": "I checked everything, looks fine."}], usage)
         if plan == "never_finish":
             return self.reply([tool(turn, "get_findings", {})], usage)
         if plan == "work" and agent == "database":
@@ -216,7 +231,13 @@ class Specialists(unittest.TestCase):
         r, state, findings, d = self.run_audit({"database": "prose"})
         self.assertEqual(r.returncode, 2, r.stderr[-3000:])
         self.assertEqual(state["specialists"]["database"]["status"], "no_summary")
+        self.assertIn("nothing to report", state["specialists"]["database"]["last_reply"])  # kept for diagnosis
+        self.assertEqual(sum(1 for a, _ in FAKE["calls"] if a == "database"), 2)  # one reminder, then give up
         self.assertTrue(any("database" in x for x in state["incomplete_reasons"]))
+
+    def test_one_reminder_recovers_a_missing_summary(self):
+        r, state, findings, d = self.run_audit({"database": "prose_then_json"})
+        self.assertEqual(state["specialists"]["database"]["status"], "finished", r.stderr[-2000:])
 
     def test_reviewer_over_its_own_limit_leaves_findings_for_a_human_not_a_stopped_audit(self):
         r, state, findings, d = self.run_audit({"database": "work", "reviewer": "over_own_limit"})
@@ -288,6 +309,19 @@ class Specialists(unittest.TestCase):
             self.assertIn("founder summary and fix prompts not written", report)
             shutil.rmtree(d)
 
+    def test_account_out_of_credit_stops_the_audit_with_the_apis_reason(self):
+        r, state, findings, d = self.run_audit({"database": "no_credit"})
+        self.assertEqual(r.returncode, 3, r.stderr[-3000:])  # stopped, resumable; not "incomplete"
+        self.assertEqual(state["status"], "stopped")
+        self.assertIn("credit balance is too low", state["status_reason"] if "status_reason" in state else
+                      json.dumps(state))
+        self.assertEqual([a for a, _ in FAKE["calls"]], ["database"])  # no other agent was tried
+
+    def test_other_api_errors_keep_the_apis_message(self):
+        r, state, findings, d = self.run_audit({"database": "bad_request"})
+        self.assertEqual(state["specialists"]["database"]["status"], "api_failed")
+        self.assertIn("text content blocks must be non-empty", state["specialists"]["database"]["summary"])
+
     def test_budget_stop_then_resume_does_not_rerun_finished_agents(self):
         r, state, _, d = self.run_audit({"access_control": "expensive"})
         self.assertEqual(r.returncode, 3, r.stderr[-3000:])
@@ -354,6 +388,27 @@ class TriageRules(unittest.TestCase):
         self.assertIsNone(v["F7"])                          # duplicate of a duplicate
         self.assertIsNone(v["F8"])                          # duplicate of nothing
         self.assertEqual(n, {"duplicate": 1, "noise": 1, "refused": 5})
+
+
+
+class ReportNotes(unittest.TestCase):
+    def test_specialist_context_reaches_the_report_only_for_approved_findings(self):
+        sys.path.insert(0, HERE)
+        import audit as A
+        key = "sk-" + "proj-" + "Zq8wN3vR5tY7uI9oP1aS2dF4gH6jK0lX"
+        base = dict(severity="High", category="Abuse", file="app/api/ai/chat/route.ts", line=1, evidence="x",
+                    fix="f", source="clearward", confidence="high")
+        ok = dict(base, id="F001", title="No auth", verdict="confirmed", triage="keep", triage_by="payments_ai",
+                  triage_reason="limit keyed by client header x-user-id",
+                  agent_notes=[{"by": "access_control", "note": f"spoofable header, old key {key}"}])
+        bad = dict(base, id="F002", title="Dismissed", verdict="false_positive",
+                   agent_notes=[{"by": "database", "note": "NOTE-ON-DISMISSED"}])
+        text = A.render_report("App", "/r", None, [ok, bad], None, [], [], [])
+        self.assertIn("Specialist notes", text)
+        self.assertIn("x-user-id", text)
+        self.assertIn("spoofable header", text)
+        self.assertNotIn(key, text)
+        self.assertNotIn("NOTE-ON-DISMISSED", text)
 
 
 if __name__ == "__main__":

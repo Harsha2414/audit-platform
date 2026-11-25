@@ -14,6 +14,8 @@ retention: default                # default | keep_30d | delete_all
 consent_signed_at: "2026-11-23"
 signed_by: Jane Founder
 budget_usd: 25                    # hard cap; at most 25
+fix_allowed: false                # Audit + Fix only: true lets --fix run on approved findings
+fix_budget_usd: 5                 # cap per fixed finding
 done_when:
   required_engines: [gitleaks, semgrep, osv-scanner]
   every_finding_has_evidence: true

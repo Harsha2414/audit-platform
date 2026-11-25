@@ -1,10 +1,92 @@
 # Build log
 
-What was built, in order, and where it lives. Newest first. Problems hit along the way and how they were solved: [HURDLES.md](HURDLES.md). Why things are designed this way: [design/decisions.md](design/decisions.md) and [/DECISIONS.md](../DECISIONS.md).
+What was built, in order, and where it lives. Newest first. Problems hit along the way and how they were solved: [HURDLES.md](HURDLES.md). Why things are designed this way: [design/decisions.md](design/decisions.md) and [/DECISIONS.md](../DECISIONS.md). How to run it on the operator's Mac: [OPERATOR_SETUP.md](OPERATOR_SETUP.md). Market and competitors: [design/market-notes.md](design/market-notes.md).
+
+## Where things stand (2026-11-24)
+
+| Design step | Status | PR |
+|---|---|---|
+| 1. Contract, state, Reviewer gate, budget | Done, merged | #2 |
+| (engine sync: one scanner engine, Supabase key rules, OpenAI false-positive fix) | Done, merged | #1 |
+| 2. Tool layer `clearward-tools` (walls in code, MCP server) | Done, merged | #3 |
+| 3. Database and Access control agents | Done, merged (8/8 eval, real repo tried) | #4 |
+| 4. Payments + AI agent, Triage, Reviewer with tools, Report Writer | Built; real runs: agents eval 8/8, payments eval 6/6 (after 2 rule fixes), Den complete | #5 (open) |
+| 5–6. Docker sandbox + Fix agent (Audit + Fix loop) | Built; sandbox verified on the Mac; **first real fix passed** (Den F032, attempt 1, $0.20) | #6 (open, stacked on #5) |
+| CI: every suite on Python 3.9 and 3.12 on every push | Done, green | in #6 |
+| 6b. Improvement loop (design §9) | Not started | |
+| 7. Monitor, PR check, Compliance | Not started | |
+| Portal, queue/workers, Stripe, growth engine | Designed, not started | |
+
+**Next:** check the Anthropic account (credits / spend limit), one more payments eval run, then merge #5 and #6. The operator decides whether to apply the F032 patch to Den.
+
+**Real AI spend so far:** about $11 (fixture-agents evals ~$0.42–0.79 each, fixture-payments $0.65, Den runs $1.84, $1.26 and $2.33).
+
+**Den (operator's own app) issues found, not fixed yet:** ID verification trusts the AI's verdict alone (Medium, new in run 3), college switch keeps the verified status (Medium), AI ID checks without a per-user rate limit (Medium), campus-only post photos in a public bucket (Low), seller phone numbers readable by any signed-in user (Low), block-check and account enumeration (Low), banned users can still edit (Low), Next.js 15.5.28 advisories in both apps.
 
 ---
 
-## 2026-11-23 · Step 4: all remaining audit agents (branch `feat/step4-agents`)
+## 2026-11-25 · Payments eval 6/6, then the API account refused every call
+- **Run 3: 6/6 found, 0 false alarms, complete, $1.00.** Both rule fixes held: AI1 and AI3 are each their own finding; every agent finished with its summary.
+- **Run 4: every call failed with HTTP 400** after 10 good calls (only $0.10 spent). The harness behaved safely (no retries on a 400, audit marked incomplete, nothing invented), but it threw away the API's error message, so the cause couldn't be read. The timing (mid-run, every later call refused at once) points to the account: credit balance or the monthly spend limit.
+- **Fixes:** the API's own error type and message are now kept (masked) in the trace and in each agent's record. An account limit (credit balance, usage/spend limit) now **stops the whole audit** as `stopped` (resumable with the same `--audit-id` after topping up) instead of letting every remaining agent fail. Tests: a "credit balance too low" reply stops after the first call with the reason; other 400s keep their message. Each check removed on purpose fails a test.
+
+## 2026-11-24 · First real fix, and the payments eval re-run
+**First real Audit + Fix run: Den F032** (verified students could switch college and keep the badge).
+`--fix F032 --approved-by "Harsha"` on audit `den-3`: dependencies installed in the sandbox with scripts off, `npm run typecheck` passed before and after (no network), **passed on attempt 1**, independent fix reviewer approved, **$0.20** (Fix agent $0.18, reviewer $0.01).
+- The agent created a **new** migration, `0011_lock_verified_college.sql`: a `BEFORE UPDATE OF college_id` trigger that blocks the change when the student is verified and the caller isn't an admin (service role and admins can still move people; unverified students can still correct their college).
+- It chose a trigger over removing `college_id` from the column grant on purpose: the profile form always sends `college_id`, so the grant change would have broken every profile save.
+- It listed what only the owner can do: run the migration, check students who already switched, optionally disable the college picker for verified users, decide a re-verification process for real transfers.
+- Output: `den-3/fixes/F032/fix.patch` + `fix.md`. Not applied to Den; the operator decides.
+
+**Payments eval, run 2** (after the AI1 rule fix): AI1 now **found as its own finding**, 0 false alarms, $0.71, but **5/6** and **incomplete**:
+- AI3 (client picks the model and token count) was seen but written as a note on the cookie-quota finding ("also, the user picks…") instead of its own finding. Rule added: a different problem always gets its own finding; notes are only for evidence about the same problem.
+- The Payments + AI agent's last reply had no valid JSON summary (status `no_summary`, so the audit was correctly incomplete). Now the agent gets **one reminder** to reply with only the JSON, and its last reply is kept (masked) for diagnosis.
+- Variance: run 1 found AI3 and missed AI1; run 2 the reverse. Same prompts, same code. Running each eval twice is now worth doing before trusting a score.
+- `fix.md` now shows the Fix agent's summary as text ("The owner must also: …"), not raw JSON.
+
+## 2026-11-24 · Combined real-API run: every agent on both test apps and Den
+| Run | Result | Cost |
+|---|---|---|
+| fixture-agents (database + access control) | **8/8 found, 0 false alarms**, complete | $0.79 |
+| fixture-payments (payments + AI abuse), first time | **5/6 found, 0 false alarms**, complete | $0.65 |
+| Den, run 3, all agents | **complete**, 37 findings: 23 dismissed (Reviewer 19, Triage 4), 14 reported (7 Medium, 7 Low) | $2.33 |
+
+Per agent on Den: Database $0.90 (29 turns, 61 tool calls), Access control $0.24, Payments + AI $0.19, Triage $0.16, Reviewer $0.64, Report Writer $0.19.
+- **New real finding on Den** from the Payments + AI agent: student ID verification is approved from the AI's own answer, so a crafted image can verify a non-student (F037, Medium). Database agent: 5 findings incl. the college switch (F032) and a new one, banned users can still edit (F036).
+- **Report Writer** produced a clear founder summary and a sensible "Do this first" list; it ended with "This review doesn't prove the app has no other problems", as instructed.
+- **Triage** dismissed 4 Low scanner findings; 20 of its "noise" marks on Medium/High findings were refused by the code rules and went to the Reviewer, as designed (it said so in its summary).
+- **The AI1 "miss" was an instruction gap, not a blind spot:** both agents found the header-keyed rate limit on `/api/ai/chat` but, following "don't repeat scanner findings", attached it as a note on the scanner's generic "no visible auth check" finding (line 1). Notes didn't reach the report, so a founder would never have learnt the real problem. Fixed: agents now file their own finding at the root-cause line when a scanner title misses it (Triage merges duplicates), and approved findings show "Specialist notes" in the report (masked; never on dismissed findings). Test added; payments eval to be re-run.
+
+## 2026-11-24 · Verified on the Mac, fixed a Python 3.9 crash, added CI (PR #6)
+- **Mac checks:** `--check` all OK incl. Docker 28.1.1; `--build-sandbox` built `clearward-sandbox:1` (Node 20 + Python 3.11 + git, ~1 min); `tests/test_fix.py` **15 tests OK, nothing skipped**, so the real-Docker test passed on the Mac: the container has no network, runs as non-root and has a read-only system.
+- **First combined run crashed** at once: `SyntaxError` in `harness/report_writer.py` (a backslash inside an f-string expression is fine on Python 3.12, not on the Mac's 3.9). The "3.9 check" I had used was a simulation that couldn't catch it. Fixed; a real Python 3.9 now runs every suite in the cloud workspace.
+- **CI** (`.github/workflows/tests.yml`): compiles everything and runs every suite on Python **3.9 and 3.12**, plus gitleaks, on every push and PR. No API key, no real AI calls. Its first runs found two more problems, both fixed:
+  - the sandbox couldn't write the work copy on **Linux** hosts (it ran as a fixed user; Docker Desktop on Mac hid this). It now runs as the non-root owner of the work copy, never root.
+  - Semgrep crashed on a fresh 3.9 environment without `setuptools` (`pkg_resources`); CI installs it.
+  CI status: **green on both versions**, including the real-Docker test on Linux.
+- `run_evals.py` now reports a crashed harness instead of crashing; `--build-sandbox` shows progress live.
+- New docs: [OPERATOR_SETUP.md](OPERATOR_SETUP.md) (Mac setup, API key in Keychain, daily commands, troubleshooting) and [design/market-notes.md](design/market-notes.md) (competitors, Shirudo, Maze, launch plan).
+- Pending: the combined real-API run (both evals, Den `den-3`) and the first real fix.
+
+## 2026-11-23 · Steps 5–6: sandbox and Fix agent (PR #6, open, stacked on #5)
+The last agent in the design. It changes code and runs the client's tests, so it comes with the walls (design step 5) and follows the Audit + Fix loop exactly (design §8).
+
+```bash
+python3 audit.py --build-sandbox     # once: builds the Docker image (audit/sandbox/Dockerfile)
+python3 audit.py --fix F007 --audit-id acme-1 --audits-dir ~/audits-private --scope scope.yaml --approved-by "Name"
+```
+
+| Piece | File | What it guarantees |
+|---|---|---|
+| Sandbox | `audit/harness/sandbox.py`, `audit/sandbox/Dockerfile` | Client code runs only in a container: no network, all capabilities dropped, no-new-privileges, read-only system, non-root user, CPU/memory/process limits, only the work copy mounted, hard timeout, output masked. Dependencies install with scripts off (npm `--ignore-scripts`, pip wheels only). Only allow-listed commands, parsed without a shell. |
+| Fix agent + tools | `audit/harness/fixer.py`, `audit/agents/fix.md` | Works on a copy (own git baseline), never the client repo. `edit_file` / `create_file` refuse tests, CI, `.env`, lockfiles, manifests and paths outside the copy; existing migrations can't be edited (new migration instead). |
+| Pass condition (outside the agent) | `fixer.run_fix` | Non-empty diff without secrets **and** the scanner check no longer reproduces (scanner findings) **and** tests/build pass if they passed before **and** an independent fix reviewer (`agents/fix_reviewer.md`) approves the diff. Max 3 attempts, each from the original code; then "needs human". |
+| Preconditions | `fixer.run_fix` | Contract `fix_allowed: true`, `--approved-by` a named person, Reviewer-approved finding, not a dependency upgrade, Docker running. Refused before any AI call otherwise. Each fix has its own $ cap (`fix_budget_usd`, default $5). |
+| Output | `audits/<id>/fixes/<F>/fix.patch`, `fix.md` | A patch and a write-up for a human to apply on a branch and open a PR. Nothing is pushed. |
+
+Tests: `audit/tests/test_fix.py`, 14 + 1 real-Docker test (walls, command allow-list, Docker flags, masking, fix loop: good fix, broken tests then a good fix, 3 failures → human, reviewer rejection, secret in diff, scanner finding must stop reproducing, preconditions) + a real-Docker test (no network, non-root, read-only) that runs where Docker is running. 18 safeguards removed on purpose, each failed a test (after 2 tests were added). `--check` reports Docker and the sandbox image.
+
+## 2026-11-23 · Step 4: all remaining audit agents (PR #5, open)
 The operator decided to build every agent first and test them together on real apps afterwards.
 
 | Agent | What it does | Code rules around it |
@@ -82,7 +164,7 @@ Tests: `audit/tests/test_tools.py`, 22 tests incl. a real MCP stdio round trip a
 
 Not yet: `run_engines`, `surface_scan`, `email_dns` tools (the runner still runs engines itself); network allow-list and Docker isolation (step 5).
 
-## 2026-11-23 · Engine sync (PR #1, branch `engine-sync`)
+## 2026-11-23 · Engine sync (PR #1, merged)
 - `scanner/vibeaudit.py` (v0.2) is the single source of truth; `scanner/sync_engine.py` copies it to `web/api/_vibeaudit.py` and `audit/_vibeaudit.py`; `--check` fails if a copy drifts.
 - Engine v0.2: crawls up to 15 same-site pages and up to 150 JS files (incl. Next.js build manifest and lazy chunks); CORS split into reflect-with-credentials (High), reflect (Medium), `*` (Low).
 - New rules: `sb_secret_` (Critical), `sb_publishable_` (Info).
@@ -92,7 +174,7 @@ Not yet: `run_engines`, `surface_scan`, `email_dns` tools (the runner still runs
 
 PR #2 (step 1) has PR #1 merged in (one conflict in `audit/CLAUDE.md`, both sides kept). All suites pass together. Both merged into `main` on 2026-11-23 (PR #1, then PR #2).
 
-## 2026-11-23 · Step 1: audit harness (branch `feat/step1-harness`)
+## 2026-11-23 · Step 1: audit harness (PR #2, merged)
 
 Architecture step 1: turn `audit.py` from "a script that prints a report" into a harness that can be trusted to run a paid audit. Old CLI unchanged; harness mode is `--scope`.
 

@@ -66,6 +66,9 @@ def load_contract(path):
         "consent_signed_at": str(c["consent_signed_at"]),
         "signed_by": str(c["signed_by"]),
         "budget_usd": float(budget),
+        # Audit + Fix: off unless the signed scope says so; each fix has its own $ cap
+        "fix_allowed": c.get("fix_allowed") is True,
+        "fix_budget_usd": min(float(c.get("fix_budget_usd", 5) or 5), 25.0),
         "done_when": {
             "required_engines": list(done.get("required_engines", DEFAULT_REQUIRED_ENGINES)),
             "every_finding_has_evidence": bool(done.get("every_finding_has_evidence", True)),

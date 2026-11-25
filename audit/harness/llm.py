@@ -5,6 +5,7 @@ Never sends anything that was not masked by the caller.
 """
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -14,6 +15,25 @@ from .budget import BudgetExceeded
 
 class LLMError(Exception):
     pass
+
+
+ACCOUNT_LIMIT = ("credit balance", "usage limit", "spend limit", "spending limit", "billing")
+
+
+class AccountLimit(BudgetExceeded):
+    """The Anthropic account is out of credits or over its spend limit. Stops the whole audit (resumable
+    after topping up), instead of letting every remaining agent fail one by one."""
+
+
+def _http_detail(e):
+    """The API's own error message (type + message), masked and short. Never the request."""
+    try:
+        d = json.loads(e.read().decode("utf-8", "replace") or "{}").get("error") or {}
+        msg = f"HTTP {e.code} {d.get('type', '')}: {d.get('message', '')}".strip()
+    except Exception:
+        msg = f"HTTP {e.code}"
+    msg = re.sub(r"sk-ant-[A-Za-z0-9_\-]+", "sk-ant-…", msg)[:300]
+    return msg, any(k in msg.lower() for k in ACCOUNT_LIMIT)
 
 
 def _post(body, key, timeout):
@@ -47,7 +67,11 @@ def call(agent, model, system, user, budget, state, max_tokens=8000, timeout=600
         try:
             resp = _post(body, key, timeout)
         except urllib.error.HTTPError as e:
-            last = f"HTTP {e.code}"
+            last, account = _http_detail(e)
+            if account:
+                state.trace("ai_error", agent=agent, model=model, attempt=attempt, error=last)
+                raise AccountLimit(f"Anthropic account limit reached ({last}). Top up or raise the limit in the "
+                                   "Console, then re-run with the same --audit-id to resume.")
             transient = e.code == 429 or e.code >= 500
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             last = f"network: {e}"
@@ -84,7 +108,8 @@ def _cache_last(messages):
         last["content"][-1]["cache_control"] = {"type": "ephemeral"}
 
 
-def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, max_tokens=8000, timeout=600):
+def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, max_tokens=8000, timeout=600,
+              finish_check=None):
     """Tool-use loop for one agent. Every tool request goes through toolbox.call (the walls live there).
 
     Exits (harness): stops at max_turns, at the budget cap (BudgetExceeded), or after an API failure
@@ -98,19 +123,20 @@ def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, 
     if not key:
         raise LLMError("ANTHROPIC_API_KEY not set")
     messages = [{"role": "user", "content": user}]
-    tools = api_tools(toolbox.allowed)
+    tools = toolbox.tool_defs() if hasattr(toolbox, "tool_defs") else api_tools(toolbox.allowed)
     progress = {"turns": 0, "tool_calls": 0}
     try:
         return _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, max_turns, max_tokens,
-                           timeout, key, progress, ToolError)
+                           timeout, key, progress, ToolError, finish_check)
     except (BudgetExceeded, LLMError) as e:
         e.turns, e.tool_calls = progress["turns"], progress["tool_calls"]  # so a cut-off agent's work is still counted
         raise
 
 
 def _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, max_turns, max_tokens, timeout, key,
-                progress, ToolError):
+                progress, ToolError, finish_check=None):
     calls = 0
+    nudged = False
     for turn in range(1, max_turns + 1):
         progress["turns"] = turn
         budget.check_before_call()
@@ -124,7 +150,12 @@ def _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, m
                 resp = _post(body, key, timeout)
                 break
             except urllib.error.HTTPError as e:
-                last, transient = f"HTTP {e.code}", (e.code == 429 or e.code >= 500)
+                last, account = _http_detail(e)
+                if account:
+                    state.trace("ai_error", agent=agent, model=model, turn=turn, attempt=attempt, error=last)
+                    raise AccountLimit(f"Anthropic account limit reached ({last}). Top up or raise the limit in "
+                                       "the Console, then re-run with the same --audit-id to resume.")
+                transient = e.code == 429 or e.code >= 500
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 last, transient = f"network: {e}", True
             state.trace("ai_error", agent=agent, model=model, turn=turn, attempt=attempt, error=last)
@@ -143,6 +174,13 @@ def _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, m
         uses = [c for c in content if c.get("type") == "tool_use"]
         if not uses:
             text = "".join(c.get("text", "") for c in content if c.get("type") == "text")
+            if finish_check and not finish_check(text) and not nudged and turn < max_turns:
+                # One reminder, then accept whatever comes (the caller records a missing summary).
+                nudged = True
+                state.trace("finish_nudge", agent=agent, turn=turn)
+                messages.append({"role": "user", "content": "Your last reply did not contain the required JSON "
+                                 "summary. Reply now with only that JSON object, nothing else."})
+                continue
             return {"text": text, "turns": turn, "tool_calls": calls, "stopped": ""}
         results = []
         for u in uses:

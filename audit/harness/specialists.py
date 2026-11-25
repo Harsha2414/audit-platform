@@ -97,7 +97,8 @@ def run(name, A, repo, st, budget, agents_cfg):
     user = A.mask_text(_user_message(A, repo, st.load_findings(), name))
     try:
         res = llm.run_agent(name, cfg["model"], system, user, box, budget, st,
-                            max_turns=int(cfg.get("max_turns", 30)), max_tokens=int(cfg.get("max_tokens", 8000)))
+                            max_turns=int(cfg.get("max_turns", 30)), max_tokens=int(cfg.get("max_tokens", 8000)),
+                            finish_check=lambda t: _summary(t) is not None)
     except AgentLimitExceeded as e:
         rec.update(status="token_limit", summary=f"stopped: {e}", turns=getattr(e, "turns", 0),
                    tool_calls=getattr(e, "tool_calls", 0))
@@ -113,7 +114,8 @@ def run(name, A, repo, st, budget, agents_cfg):
         return _save(st, name, rec)
     s = _summary(res["text"])
     if not s:
-        rec.update(status="no_summary", summary="finished without the required JSON summary")
+        rec.update(status="no_summary", summary="finished without the required JSON summary",
+                   last_reply=A.mask_text(res["text"] or "")[:2000])  # kept so the failure can be diagnosed
         return _save(st, name, rec)
     rec.update(status="finished", **{k: A.mask_text(v) if isinstance(v, str) else
                                      [A.mask_text(x) for x in v] if isinstance(v, list) else v

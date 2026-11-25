@@ -109,6 +109,10 @@ class ToolBox:
         self._routes = None
         self._bad_adds = {}
 
+    def tool_defs(self):
+        """Tool definitions for the Messages API (subclasses add their own tools)."""
+        return api_tools(self.allowed)
+
     # ---------------------------------------------------------------- dispatch
     def call(self, name, args=None):
         args = args or {}

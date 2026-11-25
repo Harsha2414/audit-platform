@@ -2,7 +2,7 @@
 
 # Clearward Audit Agents: Architecture
 
-Version 5 · 2026-11-23 · Status: design approved incl. scaling, growth engine and review round 3 (step 1 in progress: see docs/BUILD_LOG.md). Diagram: https://claude.ai/artifact/PYDTAPsRXVxnVMcicGscyC All detailed decisions: [decisions.md](decisions.md).
+Version 5 · 2026-11-23 · Status: design approved incl. scaling, growth engine and review round 3 (steps 1–6 built; status per step in §12 and docs/BUILD_LOG.md). Diagram: https://claude.ai/artifact/PYDTAPsRXVxnVMcicGscyC All detailed decisions: [decisions.md](decisions.md).
 
 Changes in v5: growth engine (§14), prompt-injection defense, trust & legal, own security/supply chain, re-tests/disputes, reproducibility, outage handling (§15). Changes in v4: scaling design (packs, queue/workers, cost routing, quality process, roles, client isolation, observability); see §13 and decisions.md. Changes in v3: orchestration is plain code (Audit Lead removed as an agent); every specialist runs on every audit; Fix agent added; severity, data safety, deployment and quality bar decided (see decisions.md). Changes in v2: all agents start on Opus 5.5 (downgrade only when fixtures prove it); bounded loops with outside checks (§7); Audit + Fix loop (§8); improvement loop with a human gate (§9).
 
@@ -157,6 +157,8 @@ Agents never rewrite their own rules or prompts directly.
 7. Reuse for **Monitor**, **PR check**, **Compliance**.
 
 Each step ships only when the fixtures pass and one real repo has been tried.
+
+**Status (2026-11-24):** 1, 2, 3 done and merged. 4 and 5–6 built and tested (fixtures, fake API, sandbox verified on the operator's Mac); real-API run and first real fix pending (PRs #5, #6). The step-5 network allow-list is covered for now by `--network none` for client code plus install-scripts-off downloads; a full allow-list proxy comes with cloud workers. Improvement loop (§9) and step 7 not started. Details: docs/BUILD_LOG.md.
 
 ## 13. Scaling design (summary; details in decisions.md, Scaling A–H)
 

@@ -65,6 +65,16 @@ python3 evals/run_evals.py          # scores every test app against its answer k
 ```
 Results go to `~/clearward-evals/<timestamp>/`, never into the repo.
 
+## Audit + Fix (sandboxed)
+```bash
+python3 audit.py --build-sandbox     # once (needs Docker Desktop running)
+python3 audit.py --fix F007 --audit-id acme-1 --audits-dir ~/audits-private --scope scope.yaml --approved-by "Name"
+```
+Needs `fix_allowed: true` in the contract and a Reviewer-approved finding. Works on a copy, runs the project's tests only inside a locked-down Docker container (no network), up to 3 attempts, and writes `fixes/<id>/fix.patch` + `fix.md` for a human to apply. Nothing is pushed.
+
+## Setup and daily use
+Mac setup (engines, Docker, API key in Keychain) and the everyday commands: [../docs/OPERATOR_SETUP.md](../docs/OPERATOR_SETUP.md). Code must stay Python 3.9-compatible; CI checks it.
+
 ## Rules of use
 - Only with the client's written permission and scope. `--ai` sends masked findings and short code excerpts to the Anthropic API: say so in the scope email.
 - Read-only: never edits the client's repo, never uses a found key. Secrets are masked everywhere (terminal, JSON, report, AI prompt).

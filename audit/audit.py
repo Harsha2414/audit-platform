@@ -214,6 +214,13 @@ def check_engines():
             print(f"BROKEN   {n:12} {detail}  ({shutil.which(n)})")
             continue
         print(f"OK       {n:12} {detail}  ({shutil.which(n)})")
+    from harness.sandbox import IMAGE, Sandbox
+    dok, ddetail = Sandbox.available()
+    if not dok:
+        print(f"MISSING  {'docker':12} needed only for --fix (Audit + Fix)  →  install and start Docker Desktop")
+    else:
+        img = run(["docker", "image", "inspect", IMAGE, "--format", "{{.Id}}"], timeout=30)[0] == 0
+        print(f"OK       {'docker':12} {ddetail}" + ("" if img else f"  (sandbox image not built: python3 audit.py --build-sandbox)"))
     try:
         import yaml
         print(f"OK       {'pyyaml':12} {yaml.__version__}  (harness: reads audit-scope.yaml)")
@@ -884,6 +891,13 @@ def render_report(name, repo, url, findings, summary, log, routes, gaps=()):
             L.append(f"- **Fix within:** {f['fix_within']}")
         if f.get("verdict") == "needs_review" and f.get("reviewer_note"):
             L.append(f"- **Reviewer note:** {f['reviewer_note']}")
+        notes = [n for n in (f.get("agent_notes") or []) if n.get("note")]
+        if f.get("triage") == "keep" and f.get("triage_reason"):
+            notes.append({"by": f.get("triage_by", "agent"), "note": f["triage_reason"]})
+        notes = notes[:3]
+        if notes and f.get("verdict") in ("confirmed", "likely"):  # specialists' context on approved findings
+            L.append("- **Specialist notes:** " + " · ".join(
+                f"{n.get('by', 'agent')}: {mask_text(str(n['note']))[:400]}" for n in notes))
         L += [f"- **Fix:** {f['fix']}", "- **Status:** Open", ""]
     if routes:
         L += ["## API routes reviewed", "", "| Route | Methods | File |", "|---|---|---|"]
@@ -918,9 +932,22 @@ def main():
     ap.add_argument("--scope", help="harness mode: client contract (audit-scope.yaml); enables state, Reviewer gate, budget cap")
     ap.add_argument("--audit-id", help="harness mode: audit id (default <client>-<date>); reuse it to resume")
     ap.add_argument("--audits-dir", default="audits", help="harness mode: where audits/<id>/ state lives (default audits/)")
+    ap.add_argument("--fix", metavar="FINDING_ID", help="Audit + Fix: fix one approved finding of --audit-id in a sandboxed copy")
+    ap.add_argument("--approved-by", help="Audit + Fix: name of the person who approved this fix")
+    ap.add_argument("--build-sandbox", action="store_true", help="build the Docker sandbox image used by --fix")
     a = ap.parse_args()
     if a.check:
         sys.exit(check_engines())
+    if a.build_sandbox:
+        from harness.sandbox import Sandbox
+        code = Sandbox.build_image()
+        print("Sandbox image ready." if code == 0 else f"Sandbox build failed (exit {code}).")
+        sys.exit(0 if code == 0 else 1)
+    if a.fix:
+        if not a.scope:
+            ap.error("--fix needs --scope (the contract must allow fixes) and --audit-id")
+        from harness import fixer
+        sys.exit(fixer.run_fix(sys.modules[__name__], a))
     if not a.repo:
         ap.error("the repo argument is required (or use --check)")
     if a.scope:
