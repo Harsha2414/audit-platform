@@ -106,6 +106,15 @@ class Fake(BaseHTTPRequestHandler):
                                              "owasp": "A01:2021", "cwe": "CWE-639", "explanation": "x",
                                              "fix": "add an owner check"} for i in ids]})
             return self.reply([{"type": "text", "text": text}], usage)
+        if plan in ("no_credit", "bad_request"):
+            msg = ("Your credit balance is too low to access the Anthropic API." if plan == "no_credit"
+                   else "messages: text content blocks must be non-empty")
+            out = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": msg}}).encode()
+            self.send_response(400)
+            self.send_header("content-length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         if plan == "expensive":
             usage = {"input_tokens": 800, "output_tokens": 2_000_000}
             return self.reply([summary()], usage)
@@ -299,6 +308,19 @@ class Specialists(unittest.TestCase):
             self.assertNotIn("## What this means for you", report)
             self.assertIn("founder summary and fix prompts not written", report)
             shutil.rmtree(d)
+
+    def test_account_out_of_credit_stops_the_audit_with_the_apis_reason(self):
+        r, state, findings, d = self.run_audit({"database": "no_credit"})
+        self.assertEqual(r.returncode, 3, r.stderr[-3000:])  # stopped, resumable; not "incomplete"
+        self.assertEqual(state["status"], "stopped")
+        self.assertIn("credit balance is too low", state["status_reason"] if "status_reason" in state else
+                      json.dumps(state))
+        self.assertEqual([a for a, _ in FAKE["calls"]], ["database"])  # no other agent was tried
+
+    def test_other_api_errors_keep_the_apis_message(self):
+        r, state, findings, d = self.run_audit({"database": "bad_request"})
+        self.assertEqual(state["specialists"]["database"]["status"], "api_failed")
+        self.assertIn("text content blocks must be non-empty", state["specialists"]["database"]["summary"])
 
     def test_budget_stop_then_resume_does_not_rerun_finished_agents(self):
         r, state, _, d = self.run_audit({"access_control": "expensive"})

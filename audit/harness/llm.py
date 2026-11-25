@@ -5,6 +5,7 @@ Never sends anything that was not masked by the caller.
 """
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -14,6 +15,25 @@ from .budget import BudgetExceeded
 
 class LLMError(Exception):
     pass
+
+
+ACCOUNT_LIMIT = ("credit balance", "usage limit", "spend limit", "spending limit", "billing")
+
+
+class AccountLimit(BudgetExceeded):
+    """The Anthropic account is out of credits or over its spend limit. Stops the whole audit (resumable
+    after topping up), instead of letting every remaining agent fail one by one."""
+
+
+def _http_detail(e):
+    """The API's own error message (type + message), masked and short. Never the request."""
+    try:
+        d = json.loads(e.read().decode("utf-8", "replace") or "{}").get("error") or {}
+        msg = f"HTTP {e.code} {d.get('type', '')}: {d.get('message', '')}".strip()
+    except Exception:
+        msg = f"HTTP {e.code}"
+    msg = re.sub(r"sk-ant-[A-Za-z0-9_\-]+", "sk-ant-…", msg)[:300]
+    return msg, any(k in msg.lower() for k in ACCOUNT_LIMIT)
 
 
 def _post(body, key, timeout):
@@ -47,7 +67,11 @@ def call(agent, model, system, user, budget, state, max_tokens=8000, timeout=600
         try:
             resp = _post(body, key, timeout)
         except urllib.error.HTTPError as e:
-            last = f"HTTP {e.code}"
+            last, account = _http_detail(e)
+            if account:
+                state.trace("ai_error", agent=agent, model=model, attempt=attempt, error=last)
+                raise AccountLimit(f"Anthropic account limit reached ({last}). Top up or raise the limit in the "
+                                   "Console, then re-run with the same --audit-id to resume.")
             transient = e.code == 429 or e.code >= 500
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             last = f"network: {e}"
@@ -126,7 +150,12 @@ def _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, m
                 resp = _post(body, key, timeout)
                 break
             except urllib.error.HTTPError as e:
-                last, transient = f"HTTP {e.code}", (e.code == 429 or e.code >= 500)
+                last, account = _http_detail(e)
+                if account:
+                    state.trace("ai_error", agent=agent, model=model, turn=turn, attempt=attempt, error=last)
+                    raise AccountLimit(f"Anthropic account limit reached ({last}). Top up or raise the limit in "
+                                       "the Console, then re-run with the same --audit-id to resume.")
+                transient = e.code == 429 or e.code >= 500
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 last, transient = f"network: {e}", True
             state.trace("ai_error", agent=agent, model=model, turn=turn, attempt=attempt, error=last)

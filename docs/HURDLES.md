@@ -6,6 +6,12 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-25 · An eval run failed with "HTTP 400" and no reason
+- **Problem:** the 4th payments eval run failed on every AI call after 10 good ones; the trace only said `HTTP 400`.
+- **Cause:** the code recorded the status code and dropped the API's error body, so "out of credits" looked the same as a bad request. Most likely an account limit (credit balance or the Console spend limit), given the timing.
+- **Fix:** keep the API's error type and message (masked); stop the audit as `stopped` on account limits so it can be resumed after topping up.
+- **Lesson:** always keep the other side's error message. A status code alone sends you guessing.
+
 ## 2026-11-24 · A second problem hidden in a note, and a missing summary
 - **Problem:** payments eval run 2: AI3 written as "also, the user picks the model" inside a note on another finding; and the Payments + AI agent ended without its JSON summary, making the audit incomplete.
 - **Fix:** rule "a different problem always gets its own finding"; one reminder when the summary is missing (then it's recorded as `no_summary` with the agent's last reply kept, masked). Tests: a reminder recovers the summary; without it, exactly one reminder then incomplete.

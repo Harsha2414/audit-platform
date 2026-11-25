@@ -10,20 +10,25 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 | (engine sync: one scanner engine, Supabase key rules, OpenAI false-positive fix) | Done, merged | #1 |
 | 2. Tool layer `clearward-tools` (walls in code, MCP server) | Done, merged | #3 |
 | 3. Database and Access control agents | Done, merged (8/8 eval, real repo tried) | #4 |
-| 4. Payments + AI agent, Triage, Reviewer with tools, Report Writer | Built; combined real run done (8/8, 5/6 → fix, Den complete) | #5 (open) |
+| 4. Payments + AI agent, Triage, Reviewer with tools, Report Writer | Built; real runs: agents eval 8/8, payments eval 6/6 (after 2 rule fixes), Den complete | #5 (open) |
 | 5–6. Docker sandbox + Fix agent (Audit + Fix loop) | Built; sandbox verified on the Mac; **first real fix passed** (Den F032, attempt 1, $0.20) | #6 (open, stacked on #5) |
 | CI: every suite on Python 3.9 and 3.12 on every push | Done, green | in #6 |
 | 6b. Improvement loop (design §9) | Not started | |
 | 7. Monitor, PR check, Compliance | Not started | |
 | Portal, queue/workers, Stripe, growth engine | Designed, not started | |
 
-**Next:** re-run the payments eval after the latest rule fix (aim 6/6, complete), then merge #5 and #6. The operator decides whether to apply the F032 patch to Den.
+**Next:** check the Anthropic account (credits / spend limit), one more payments eval run, then merge #5 and #6. The operator decides whether to apply the F032 patch to Den.
 
-**Real AI spend so far:** about $10 (fixture-agents evals ~$0.42–0.79 each, fixture-payments $0.65, Den runs $1.84, $1.26 and $2.33).
+**Real AI spend so far:** about $11 (fixture-agents evals ~$0.42–0.79 each, fixture-payments $0.65, Den runs $1.84, $1.26 and $2.33).
 
 **Den (operator's own app) issues found, not fixed yet:** ID verification trusts the AI's verdict alone (Medium, new in run 3), college switch keeps the verified status (Medium), AI ID checks without a per-user rate limit (Medium), campus-only post photos in a public bucket (Low), seller phone numbers readable by any signed-in user (Low), block-check and account enumeration (Low), banned users can still edit (Low), Next.js 15.5.28 advisories in both apps.
 
 ---
+
+## 2026-11-25 · Payments eval 6/6, then the API account refused every call
+- **Run 3: 6/6 found, 0 false alarms, complete, $1.00.** Both rule fixes held: AI1 and AI3 are each their own finding; every agent finished with its summary.
+- **Run 4: every call failed with HTTP 400** after 10 good calls (only $0.10 spent). The harness behaved safely (no retries on a 400, audit marked incomplete, nothing invented), but it threw away the API's error message, so the cause couldn't be read. The timing (mid-run, every later call refused at once) points to the account: credit balance or the monthly spend limit.
+- **Fixes:** the API's own error type and message are now kept (masked) in the trace and in each agent's record. An account limit (credit balance, usage/spend limit) now **stops the whole audit** as `stopped` (resumable with the same `--audit-id` after topping up) instead of letting every remaining agent fail. Tests: a "credit balance too low" reply stops after the first call with the reason; other 400s keep their message. Each check removed on purpose fails a test.
 
 ## 2026-11-24 · First real fix, and the payments eval re-run
 **First real Audit + Fix run: Den F032** (verified students could switch college and keep the badge).
