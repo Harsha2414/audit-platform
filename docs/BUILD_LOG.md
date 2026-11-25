@@ -10,20 +10,33 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 | (engine sync: one scanner engine, Supabase key rules, OpenAI false-positive fix) | Done, merged | #1 |
 | 2. Tool layer `clearward-tools` (walls in code, MCP server) | Done, merged | #3 |
 | 3. Database and Access control agents | Done, merged (8/8 eval, real repo tried) | #4 |
-| 4. Payments + AI agent, Triage, Reviewer with tools, Report Writer | Built, tests pass; **real-API run pending** | #5 (open) |
+| 4. Payments + AI agent, Triage, Reviewer with tools, Report Writer | Built; combined real run done (8/8, 5/6 → fix, Den complete) | #5 (open) |
 | 5–6. Docker sandbox + Fix agent (Audit + Fix loop) | Built; sandbox verified on the Mac (real-Docker test passed); **first real fix pending** | #6 (open, stacked on #5) |
 | CI: every suite on Python 3.9 and 3.12 on every push | Done, green | in #6 |
 | 6b. Improvement loop (design §9) | Not started | |
 | 7. Monitor, PR check, Compliance | Not started | |
 | Portal, queue/workers, Stripe, growth engine | Designed, not started | |
 
-**Next:** the combined real-API run on the operator's Mac (both evals + Den with every agent), then the first real fix on a Den finding, then merge #5 and #6.
+**Next:** re-run the payments eval after the AI1 fix, then the first real fix (Den F032), then merge #5 and #6.
 
-**Real AI spend so far:** about $5 (3 evals of fixture-agents at ~$0.42, Den runs at $1.84 and $1.26).
+**Real AI spend so far:** about $9 (fixture-agents evals ~$0.42–0.79 each, fixture-payments $0.65, Den runs $1.84, $1.26 and $2.33).
 
-**Den (operator's own app) issues found, not fixed yet:** college switch keeps the verified status (Medium/High), college-only post attachments in a public bucket (Medium), account enumeration (Low), Next.js 15.5.28 advisories in both apps.
+**Den (operator's own app) issues found, not fixed yet:** ID verification trusts the AI's verdict alone (Medium, new in run 3), college switch keeps the verified status (Medium), AI ID checks without a per-user rate limit (Medium), campus-only post photos in a public bucket (Low), seller phone numbers readable by any signed-in user (Low), block-check and account enumeration (Low), banned users can still edit (Low), Next.js 15.5.28 advisories in both apps.
 
 ---
+
+## 2026-11-24 · Combined real-API run: every agent on both test apps and Den
+| Run | Result | Cost |
+|---|---|---|
+| fixture-agents (database + access control) | **8/8 found, 0 false alarms**, complete | $0.79 |
+| fixture-payments (payments + AI abuse), first time | **5/6 found, 0 false alarms**, complete | $0.65 |
+| Den, run 3, all agents | **complete**, 37 findings: 23 dismissed (Reviewer 19, Triage 4), 14 reported (7 Medium, 7 Low) | $2.33 |
+
+Per agent on Den: Database $0.90 (29 turns, 61 tool calls), Access control $0.24, Payments + AI $0.19, Triage $0.16, Reviewer $0.64, Report Writer $0.19.
+- **New real finding on Den** from the Payments + AI agent: student ID verification is approved from the AI's own answer, so a crafted image can verify a non-student (F037, Medium). Database agent: 5 findings incl. the college switch (F032) and a new one, banned users can still edit (F036).
+- **Report Writer** produced a clear founder summary and a sensible "Do this first" list; it ended with "This review doesn't prove the app has no other problems", as instructed.
+- **Triage** dismissed 4 Low scanner findings; 20 of its "noise" marks on Medium/High findings were refused by the code rules and went to the Reviewer, as designed (it said so in its summary).
+- **The AI1 "miss" was an instruction gap, not a blind spot:** both agents found the header-keyed rate limit on `/api/ai/chat` but, following "don't repeat scanner findings", attached it as a note on the scanner's generic "no visible auth check" finding (line 1). Notes didn't reach the report, so a founder would never have learnt the real problem. Fixed: agents now file their own finding at the root-cause line when a scanner title misses it (Triage merges duplicates), and approved findings show "Specialist notes" in the report (masked; never on dismissed findings). Test added; payments eval to be re-run.
 
 ## 2026-11-24 · Verified on the Mac, fixed a Python 3.9 crash, added CI (PR #6)
 - **Mac checks:** `--check` all OK incl. Docker 28.1.1; `--build-sandbox` built `clearward-sandbox:1` (Node 20 + Python 3.11 + git, ~1 min); `tests/test_fix.py` **15 tests OK, nothing skipped**, so the real-Docker test passed on the Mac: the container has no network, runs as non-root and has a read-only system.

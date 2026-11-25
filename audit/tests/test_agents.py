@@ -356,5 +356,26 @@ class TriageRules(unittest.TestCase):
         self.assertEqual(n, {"duplicate": 1, "noise": 1, "refused": 5})
 
 
+
+class ReportNotes(unittest.TestCase):
+    def test_specialist_context_reaches_the_report_only_for_approved_findings(self):
+        sys.path.insert(0, HERE)
+        import audit as A
+        key = "sk-" + "proj-" + "Zq8wN3vR5tY7uI9oP1aS2dF4gH6jK0lX"
+        base = dict(severity="High", category="Abuse", file="app/api/ai/chat/route.ts", line=1, evidence="x",
+                    fix="f", source="clearward", confidence="high")
+        ok = dict(base, id="F001", title="No auth", verdict="confirmed", triage="keep", triage_by="payments_ai",
+                  triage_reason="limit keyed by client header x-user-id",
+                  agent_notes=[{"by": "access_control", "note": f"spoofable header, old key {key}"}])
+        bad = dict(base, id="F002", title="Dismissed", verdict="false_positive",
+                   agent_notes=[{"by": "database", "note": "NOTE-ON-DISMISSED"}])
+        text = A.render_report("App", "/r", None, [ok, bad], None, [], [], [])
+        self.assertIn("Specialist notes", text)
+        self.assertIn("x-user-id", text)
+        self.assertIn("spoofable header", text)
+        self.assertNotIn(key, text)
+        self.assertNotIn("NOTE-ON-DISMISSED", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

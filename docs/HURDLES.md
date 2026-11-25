@@ -6,6 +6,12 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-24 · Agents found the problem, the report didn't say it
+- **Problem:** the payments eval scored AI1 as missed: a rate limit keyed by the client header `x-user-id`.
+- **Cause:** both agents found it, but the rules said "don't repeat scanner findings; confirm with a note", so they put it in a note on the scanner's vaguer finding ("no visible auth check"). Notes never appeared in the report.
+- **Fix:** rule changed (file your own finding at the root-cause line when the scanner's title misses it; Triage merges duplicates), and approved findings now show "Specialist notes". Test added.
+- **Lesson:** the answer key measures what the founder will read, not what the agents knew. Keep it strict.
+
 ## 2026-11-24 · Code that only failed on the operator's Mac (Python 3.9)
 - **Problem:** the combined real run crashed at once on the Mac: `SyntaxError: f-string expression part cannot include a backslash` in `report_writer.py`.
 - **Cause:** Python 3.12 allows backslashes inside f-string `{…}`; 3.9 (macOS default) doesn't. My "3.9 check" parsed the files with 3.12's parser (`ast.parse(feature_version=(3,9))`), which doesn't catch this.

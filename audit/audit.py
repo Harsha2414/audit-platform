@@ -891,6 +891,13 @@ def render_report(name, repo, url, findings, summary, log, routes, gaps=()):
             L.append(f"- **Fix within:** {f['fix_within']}")
         if f.get("verdict") == "needs_review" and f.get("reviewer_note"):
             L.append(f"- **Reviewer note:** {f['reviewer_note']}")
+        notes = [n for n in (f.get("agent_notes") or []) if n.get("note")]
+        if f.get("triage") == "keep" and f.get("triage_reason"):
+            notes.append({"by": f.get("triage_by", "agent"), "note": f["triage_reason"]})
+        notes = notes[:3]
+        if notes and f.get("verdict") in ("confirmed", "likely"):  # specialists' context on approved findings
+            L.append("- **Specialist notes:** " + " · ".join(
+                f"{n.get('by', 'agent')}: {mask_text(str(n['note']))[:400]}" for n in notes))
         L += [f"- **Fix:** {f['fix']}", "- **Status:** Open", ""]
     if routes:
         L += ["## API routes reviewed", "", "| Route | Methods | File |", "|---|---|---|"]

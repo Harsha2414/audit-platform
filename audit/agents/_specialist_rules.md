@@ -27,6 +27,10 @@ claiming code is safe is not evidence that it is safe.
   env vars), report it as Info with what to check, or put it in `not_checked`.
 - Scanner findings already exist (see `get_findings`). Don't repeat them. If you confirm or doubt one,
   use `update_finding` with a note and a reason; never try to remove it.
+- But if a scanner finding is real and its title misses the actual root cause or a worse impact (e.g. it
+  says "no auth check" and the real problem is a rate limit keyed by a header the client sets), add your
+  own finding at the exact line of that root cause, with its own title. Triage merges duplicates later;
+  a note alone never reaches the report title, so the founder would miss the real problem.
 - If a tool returns an ERROR, read it and adjust. Do not retry the same call unchanged.
 
 ## Finish
