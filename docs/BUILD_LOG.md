@@ -1,10 +1,42 @@
 # Build log
 
-What was built, in order, and where it lives. Newest first. Problems hit along the way and how they were solved: [HURDLES.md](HURDLES.md). Why things are designed this way: [design/decisions.md](design/decisions.md) and [/DECISIONS.md](../DECISIONS.md).
+What was built, in order, and where it lives. Newest first. Problems hit along the way and how they were solved: [HURDLES.md](HURDLES.md). Why things are designed this way: [design/decisions.md](design/decisions.md) and [/DECISIONS.md](../DECISIONS.md). How to run it on the operator's Mac: [OPERATOR_SETUP.md](OPERATOR_SETUP.md). Market and competitors: [design/market-notes.md](design/market-notes.md).
+
+## Where things stand (2026-11-24)
+
+| Design step | Status | PR |
+|---|---|---|
+| 1. Contract, state, Reviewer gate, budget | Done, merged | #2 |
+| (engine sync: one scanner engine, Supabase key rules, OpenAI false-positive fix) | Done, merged | #1 |
+| 2. Tool layer `clearward-tools` (walls in code, MCP server) | Done, merged | #3 |
+| 3. Database and Access control agents | Done, merged (8/8 eval, real repo tried) | #4 |
+| 4. Payments + AI agent, Triage, Reviewer with tools, Report Writer | Built, tests pass; **real-API run pending** | #5 (open) |
+| 5–6. Docker sandbox + Fix agent (Audit + Fix loop) | Built; sandbox verified on the Mac (real-Docker test passed); **first real fix pending** | #6 (open, stacked on #5) |
+| CI: every suite on Python 3.9 and 3.12 on every push | Done, green | in #6 |
+| 6b. Improvement loop (design §9) | Not started | |
+| 7. Monitor, PR check, Compliance | Not started | |
+| Portal, queue/workers, Stripe, growth engine | Designed, not started | |
+
+**Next:** the combined real-API run on the operator's Mac (both evals + Den with every agent), then the first real fix on a Den finding, then merge #5 and #6.
+
+**Real AI spend so far:** about $5 (3 evals of fixture-agents at ~$0.42, Den runs at $1.84 and $1.26).
+
+**Den (operator's own app) issues found, not fixed yet:** college switch keeps the verified status (Medium/High), college-only post attachments in a public bucket (Medium), account enumeration (Low), Next.js 15.5.28 advisories in both apps.
 
 ---
 
-## 2026-11-23 · Steps 5–6: sandbox and Fix agent (branch `feat/step5-fix-agent`)
+## 2026-11-24 · Verified on the Mac, fixed a Python 3.9 crash, added CI (PR #6)
+- **Mac checks:** `--check` all OK incl. Docker 28.1.1; `--build-sandbox` built `clearward-sandbox:1` (Node 20 + Python 3.11 + git, ~1 min); `tests/test_fix.py` **15 tests OK, nothing skipped**, so the real-Docker test passed on the Mac: the container has no network, runs as non-root and has a read-only system.
+- **First combined run crashed** at once: `SyntaxError` in `harness/report_writer.py` (a backslash inside an f-string expression is fine on Python 3.12, not on the Mac's 3.9). The "3.9 check" I had used was a simulation that couldn't catch it. Fixed; a real Python 3.9 now runs every suite in the cloud workspace.
+- **CI** (`.github/workflows/tests.yml`): compiles everything and runs every suite on Python **3.9 and 3.12**, plus gitleaks, on every push and PR. No API key, no real AI calls. Its first runs found two more problems, both fixed:
+  - the sandbox couldn't write the work copy on **Linux** hosts (it ran as a fixed user; Docker Desktop on Mac hid this). It now runs as the non-root owner of the work copy, never root.
+  - Semgrep crashed on a fresh 3.9 environment without `setuptools` (`pkg_resources`); CI installs it.
+  CI status: **green on both versions**, including the real-Docker test on Linux.
+- `run_evals.py` now reports a crashed harness instead of crashing; `--build-sandbox` shows progress live.
+- New docs: [OPERATOR_SETUP.md](OPERATOR_SETUP.md) (Mac setup, API key in Keychain, daily commands, troubleshooting) and [design/market-notes.md](design/market-notes.md) (competitors, Shirudo, Maze, launch plan).
+- Pending: the combined real-API run (both evals, Den `den-3`) and the first real fix.
+
+## 2026-11-23 · Steps 5–6: sandbox and Fix agent (PR #6, open, stacked on #5)
 The last agent in the design. It changes code and runs the client's tests, so it comes with the walls (design step 5) and follows the Audit + Fix loop exactly (design §8).
 
 ```bash
@@ -20,9 +52,9 @@ python3 audit.py --fix F007 --audit-id acme-1 --audits-dir ~/audits-private --sc
 | Preconditions | `fixer.run_fix` | Contract `fix_allowed: true`, `--approved-by` a named person, Reviewer-approved finding, not a dependency upgrade, Docker running. Refused before any AI call otherwise. Each fix has its own $ cap (`fix_budget_usd`, default $5). |
 | Output | `audits/<id>/fixes/<F>/fix.patch`, `fix.md` | A patch and a write-up for a human to apply on a branch and open a PR. Nothing is pushed. |
 
-Tests: `audit/tests/test_fix.py`, 16 (walls, command allow-list, Docker flags, masking, fix loop: good fix, broken tests then a good fix, 3 failures → human, reviewer rejection, secret in diff, scanner finding must stop reproducing, preconditions) + a real-Docker test (no network, non-root, read-only) that runs where Docker is running. 18 safeguards removed on purpose, each failed a test (after 2 tests were added). `--check` reports Docker and the sandbox image.
+Tests: `audit/tests/test_fix.py`, 14 + 1 real-Docker test (walls, command allow-list, Docker flags, masking, fix loop: good fix, broken tests then a good fix, 3 failures → human, reviewer rejection, secret in diff, scanner finding must stop reproducing, preconditions) + a real-Docker test (no network, non-root, read-only) that runs where Docker is running. 18 safeguards removed on purpose, each failed a test (after 2 tests were added). `--check` reports Docker and the sandbox image.
 
-## 2026-11-23 · Step 4: all remaining audit agents (branch `feat/step4-agents`)
+## 2026-11-23 · Step 4: all remaining audit agents (PR #5, open)
 The operator decided to build every agent first and test them together on real apps afterwards.
 
 | Agent | What it does | Code rules around it |
@@ -100,7 +132,7 @@ Tests: `audit/tests/test_tools.py`, 22 tests incl. a real MCP stdio round trip a
 
 Not yet: `run_engines`, `surface_scan`, `email_dns` tools (the runner still runs engines itself); network allow-list and Docker isolation (step 5).
 
-## 2026-11-23 · Engine sync (PR #1, branch `engine-sync`)
+## 2026-11-23 · Engine sync (PR #1, merged)
 - `scanner/vibeaudit.py` (v0.2) is the single source of truth; `scanner/sync_engine.py` copies it to `web/api/_vibeaudit.py` and `audit/_vibeaudit.py`; `--check` fails if a copy drifts.
 - Engine v0.2: crawls up to 15 same-site pages and up to 150 JS files (incl. Next.js build manifest and lazy chunks); CORS split into reflect-with-credentials (High), reflect (Medium), `*` (Low).
 - New rules: `sb_secret_` (Critical), `sb_publishable_` (Info).
@@ -110,7 +142,7 @@ Not yet: `run_engines`, `surface_scan`, `email_dns` tools (the runner still runs
 
 PR #2 (step 1) has PR #1 merged in (one conflict in `audit/CLAUDE.md`, both sides kept). All suites pass together. Both merged into `main` on 2026-11-23 (PR #1, then PR #2).
 
-## 2026-11-23 · Step 1: audit harness (branch `feat/step1-harness`)
+## 2026-11-23 · Step 1: audit harness (PR #2, merged)
 
 Architecture step 1: turn `audit.py` from "a script that prints a report" into a harness that can be trusted to run a paid audit. Old CLI unchanged; harness mode is `--scope`.
 

@@ -47,3 +47,6 @@ What exists in the code **today**. The target design (v5), most of it not built 
 ## Data and secrets
 - Found secrets are never used or tested, and are masked everywhere (terminal, JSON, reports, logs, AI prompts).
 - Lead lists and reports are git-ignored. `CLEARWARD_SECRET` and `.env` files are never committed.
+
+## CI
+`.github/workflows/tests.yml` compiles the repo and runs every suite (scanner, web, audit regression, harness, tools, agents, fix incl. a real-Docker sandbox test) on Python 3.9 and 3.12, plus gitleaks, on every push and pull request. Agent tests use fake API servers; no API key is stored in CI.

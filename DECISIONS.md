@@ -2,6 +2,15 @@
 
 Short records of code-level choices that are not obvious from the code. Newest first. Product and design decisions: [docs/design/decisions.md](docs/design/decisions.md).
 
+## 2026-11-24: Python 3.9 is the floor, enforced by CI
+The operator's Mac runs the macOS Python (3.9). All code stays 3.9-compatible (no `X | Y` types, no `match`, no backslashes inside f-string expressions), and `.github/workflows/tests.yml` runs every suite on 3.9 and 3.12 on every push and PR. Parsing with a newer Python's `feature_version=(3,9)` is not a valid check.
+
+## 2026-11-24: The sandbox runs as the work copy's owner, never root
+`--user` is the non-root user who owns the fix work copy, so it is writable on Linux hosts as well as Docker Desktop. If an audit itself runs as root, the work copy is handed to user 10001 and the container runs as 10001. A test fails if the container user is root.
+
+## 2026-11-23: Build every agent first, then test them together on real apps
+Operator's decision (after step 3): finish steps 4–6 using fixtures and fake-API tests, then do one combined real-API run (both evals, Den, a first real fix) and fix what it shows, instead of a real run after each step. PRs #5 and #6 stay open until that run.
+
 ## 2026-11-23: Triage can only dismiss low-level scanner noise
 Triage marks; code decides. A `noise` mark dismisses only scanner findings proposed as Low or Info with no AI-directed text near them. Agent findings and anything Medium or higher go to the Reviewer, which never sees Triage's notes (independence). Duplicates merge into an existing finding, which keeps the higher severity.
 

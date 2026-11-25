@@ -26,6 +26,14 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 ## 2026-11-24 · `--build-sandbox` looked frozen
 - **Cause:** Docker's output was captured and printed only at the end (3–5 minutes on the first build). **Fix:** progress is shown live.
 
+## 2026-11-23 · Couldn't find the API key in the Anthropic Console
+- **Cause:** the key-creation flow offers several ways to connect; choosing **CLI** signs the Mac in with the `ant` tool and never shows a key. Our tool calls the API directly and needs a real key.
+- **Fix:** Settings → API keys → Create key → pick **API key**. The key is shown once; copy it straight into Keychain. Written up in [OPERATOR_SETUP.md](OPERATOR_SETUP.md).
+
+## 2026-11-23 · `cwkey` printed `key loaded: securit...`
+- **Cause:** at Keychain's `password data for new item:` prompt the `security add-generic-password` command itself was pasted instead of the key, so the "key" stored was the command.
+- **Fix:** `security delete-generic-password -a "$USER" -s clearward-anthropic`, then add again and paste the key. `cwkey` shows the first 7 characters so this is visible at once (a real key starts `sk-ant-`).
+
 ## 2026-11-23 · A failed fix attempt poisoned the next one
 - **Problem:** in tests, attempt 1 broke the build; attempt 2 couldn't find the code it wanted to change because attempt 1's broken edit was still there.
 - **Fix:** every attempt starts from the original code (`git reset --hard` + `git clean` in the work copy, installed dependencies kept); the agent is told its previous change was undone and why.
@@ -151,6 +159,12 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 - **Cause:** parallel writes to the same project raced.
 - **Fix:** write project docs one after the other.
 
+## 2026-11-23 · OpenAI key rule flagged URLs as Critical
+- **Problem:** passive lead scans flagged a Bloomberg careers URL ("…Ri**sk-**Enterprise…") and NIST's "ai-ri**sk-**management-framework" as leaked OpenAI keys.
+- **Cause:** the rule matched `sk-` anywhere, even inside a word.
+- **Fix (PR #1):** no letter or digit allowed right before `sk-`, and the value must contain a digit. Both URLs are now must-not-match tests; fake keys with digits still match and stay masked.
+- **Lesson:** every false positive from a real scan becomes a test.
+
 ## 2026-11-22 · DNS rebinding in the free scan (SSRF)
 - **Problem:** the scan checked that a hostname resolved to a public IP, then let the HTTP library resolve it again. An attacker's DNS could answer differently the second time (e.g. `127.0.0.1`).
 - **Fix:** resolve once, check every address, connect to that exact IP, keep TLS verifying the hostname, ports 80/443 only.
@@ -171,17 +185,15 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 - **Cause:** `pip install semgrep` put it in a user bin folder not on `PATH`; then `pysemgrep` (which `semgrep` calls) was missing from `PATH` too.
 - **Fix:** add the folder to `PATH` / symlink both `semgrep` and `pysemgrep`. `--check` now tells MISSING (not installed) apart from BROKEN (installed but fails) and shows the fix.
 
-## 2026-11-23 · OpenAI key rule flagged URLs as Critical
-- **Problem:** passive lead scans flagged a Bloomberg careers URL ("…Ri**sk-**Enterprise…") and NIST's "ai-ri**sk-**management-framework" as leaked OpenAI keys.
-- **Cause:** the rule matched `sk-` anywhere, even inside a word.
-- **Fix (PR #1):** no letter or digit allowed right before `sk-`, and the value must contain a digit. Both URLs are now must-not-match tests; fake keys with digits still match and stay masked.
-- **Lesson:** every false positive from a real scan becomes a test.
-
 ## 2026-11-20 · Terminal stuck at `quote>`
 - **Cause:** pasting rules text with an apostrophe into zsh opened an unfinished quote.
 - **Fix:** type `'` and Enter, or close the window. Write files with an editor or Claude Code, not by pasting text into the shell.
 - Also: Claude Code's first-run trust prompt defaults to "No, exit"; use the arrow keys to pick "Yes".
 
 ## Known, not fixed yet
-- **Anthropic key rule** (`sk-ant-`) has the same shape the OpenAI rule had before its fix (could match inside words). No false positive seen yet; fix it the same way when one shows up.
+- **Anthropic key rule** (`sk-ant-`) has the shape the OpenAI rule had before its fix (could match inside words). No false positive seen yet; fix it the same way when one shows up.
+- **Agent results vary between runs** on the same repo (Den: a Low found once, not the next time; one issue High then Medium). Mitigation today: human approval of every report. Planned: run evals twice and track variance (design Scaling E).
+- **Specialists run one after another**, not in parallel (fine at today's size; parallel with the queue/workers).
+- **The macOS Python is 3.9 (end of life).** All code stays 3.9-compatible and CI checks it; moving the Mac to a newer Python (e.g. via Homebrew) would remove this constraint.
+- **CI warns that Node 20 actions are deprecated** (checkout, setup-uv); harmless now, bump the action versions when new ones are out.
 - **Vercel domain availability API returned 403** from the cloud workspace; domain was checked by hand.
