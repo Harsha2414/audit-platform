@@ -11,19 +11,33 @@ What was built, in order, and where it lives. Newest first. Problems hit along t
 | 2. Tool layer `clearward-tools` (walls in code, MCP server) | Done, merged | #3 |
 | 3. Database and Access control agents | Done, merged (8/8 eval, real repo tried) | #4 |
 | 4. Payments + AI agent, Triage, Reviewer with tools, Report Writer | Built; combined real run done (8/8, 5/6 → fix, Den complete) | #5 (open) |
-| 5–6. Docker sandbox + Fix agent (Audit + Fix loop) | Built; sandbox verified on the Mac (real-Docker test passed); **first real fix pending** | #6 (open, stacked on #5) |
+| 5–6. Docker sandbox + Fix agent (Audit + Fix loop) | Built; sandbox verified on the Mac; **first real fix passed** (Den F032, attempt 1, $0.20) | #6 (open, stacked on #5) |
 | CI: every suite on Python 3.9 and 3.12 on every push | Done, green | in #6 |
 | 6b. Improvement loop (design §9) | Not started | |
 | 7. Monitor, PR check, Compliance | Not started | |
 | Portal, queue/workers, Stripe, growth engine | Designed, not started | |
 
-**Next:** re-run the payments eval after the AI1 fix, then the first real fix (Den F032), then merge #5 and #6.
+**Next:** re-run the payments eval after the latest rule fix (aim 6/6, complete), then merge #5 and #6. The operator decides whether to apply the F032 patch to Den.
 
-**Real AI spend so far:** about $9 (fixture-agents evals ~$0.42–0.79 each, fixture-payments $0.65, Den runs $1.84, $1.26 and $2.33).
+**Real AI spend so far:** about $10 (fixture-agents evals ~$0.42–0.79 each, fixture-payments $0.65, Den runs $1.84, $1.26 and $2.33).
 
 **Den (operator's own app) issues found, not fixed yet:** ID verification trusts the AI's verdict alone (Medium, new in run 3), college switch keeps the verified status (Medium), AI ID checks without a per-user rate limit (Medium), campus-only post photos in a public bucket (Low), seller phone numbers readable by any signed-in user (Low), block-check and account enumeration (Low), banned users can still edit (Low), Next.js 15.5.28 advisories in both apps.
 
 ---
+
+## 2026-11-24 · First real fix, and the payments eval re-run
+**First real Audit + Fix run: Den F032** (verified students could switch college and keep the badge).
+`--fix F032 --approved-by "Harsha"` on audit `den-3`: dependencies installed in the sandbox with scripts off, `npm run typecheck` passed before and after (no network), **passed on attempt 1**, independent fix reviewer approved, **$0.20** (Fix agent $0.18, reviewer $0.01).
+- The agent created a **new** migration, `0011_lock_verified_college.sql`: a `BEFORE UPDATE OF college_id` trigger that blocks the change when the student is verified and the caller isn't an admin (service role and admins can still move people; unverified students can still correct their college).
+- It chose a trigger over removing `college_id` from the column grant on purpose: the profile form always sends `college_id`, so the grant change would have broken every profile save.
+- It listed what only the owner can do: run the migration, check students who already switched, optionally disable the college picker for verified users, decide a re-verification process for real transfers.
+- Output: `den-3/fixes/F032/fix.patch` + `fix.md`. Not applied to Den; the operator decides.
+
+**Payments eval, run 2** (after the AI1 rule fix): AI1 now **found as its own finding**, 0 false alarms, $0.71, but **5/6** and **incomplete**:
+- AI3 (client picks the model and token count) was seen but written as a note on the cookie-quota finding ("also, the user picks…") instead of its own finding. Rule added: a different problem always gets its own finding; notes are only for evidence about the same problem.
+- The Payments + AI agent's last reply had no valid JSON summary (status `no_summary`, so the audit was correctly incomplete). Now the agent gets **one reminder** to reply with only the JSON, and its last reply is kept (masked) for diagnosis.
+- Variance: run 1 found AI3 and missed AI1; run 2 the reverse. Same prompts, same code. Running each eval twice is now worth doing before trusting a score.
+- `fix.md` now shows the Fix agent's summary as text ("The owner must also: …"), not raw JSON.
 
 ## 2026-11-24 · Combined real-API run: every agent on both test apps and Den
 | Run | Result | Cost |

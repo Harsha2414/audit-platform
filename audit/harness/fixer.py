@@ -335,6 +335,22 @@ def run_fix(A, a, sandbox_runner=None):
     return 0
 
 
+def _summary_md(raw):
+    m = re.search(r"\{.*\}", raw or "", re.S)
+    try:
+        d = json.loads(m.group(0)) if m else None
+    except ValueError:
+        d = None
+    if not isinstance(d, dict):
+        return [raw or "", ""]
+    out = [str(d.get("summary", "")).strip(), ""]
+    if d.get("files_changed"):
+        out += ["Files changed: " + ", ".join(map(str, d["files_changed"])), ""]
+    if d.get("owner_must_also"):
+        out += ["**The owner must also:**", ""] + [f"- {x}" for x in d["owner_must_also"]] + [""]
+    return out
+
+
 def _write_md(st, f, result, a):
     L = [f"# Fix for {f['id']}: {f['title']}", "", f"- Approved by: {a.approved_by}",
          f"- Status: {st.data.get('status')}",
@@ -342,7 +358,8 @@ def _write_md(st, f, result, a):
     for t in st.data["attempts"]:
         L += [f"## Attempt {t['attempt']}: {'passed' if t['passed'] else 'did not pass'}", "",
               f"Files: {', '.join(t['files']) or 'none'}", ""]
-        L += [f"- {p.splitlines()[0]}" for p in t["problems"]] + ["", t["summary"], ""]
+        L += [f"- {p.splitlines()[0]}" for p in t["problems"]] + [""]
+        L += _summary_md(t["summary"])
     if result:
         L += ["## How to apply", "", "```bash", "git checkout -b clearward-fix-" + f["id"].lower(),
               f"git apply {os.path.join(st.dir, 'fix.patch')}", "# review the change, run the app's tests, open a PR",

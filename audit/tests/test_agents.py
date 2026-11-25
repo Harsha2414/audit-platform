@@ -111,6 +111,12 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply([summary()], usage)
         if plan == "prose":
             return self.reply([{"type": "text", "text": "All good, nothing to report here."}], usage)
+        if plan == "prose_then_json":
+            last = body["messages"][-1]["content"]
+            last = last if isinstance(last, str) else "".join(c.get("text", "") for c in last if isinstance(c, dict))
+            if "did not contain the required JSON" in last:
+                return self.reply([summary()], usage)
+            return self.reply([{"type": "text", "text": "I checked everything, looks fine."}], usage)
         if plan == "never_finish":
             return self.reply([tool(turn, "get_findings", {})], usage)
         if plan == "work" and agent == "database":
@@ -216,7 +222,13 @@ class Specialists(unittest.TestCase):
         r, state, findings, d = self.run_audit({"database": "prose"})
         self.assertEqual(r.returncode, 2, r.stderr[-3000:])
         self.assertEqual(state["specialists"]["database"]["status"], "no_summary")
+        self.assertIn("nothing to report", state["specialists"]["database"]["last_reply"])  # kept for diagnosis
+        self.assertEqual(sum(1 for a, _ in FAKE["calls"] if a == "database"), 2)  # one reminder, then give up
         self.assertTrue(any("database" in x for x in state["incomplete_reasons"]))
+
+    def test_one_reminder_recovers_a_missing_summary(self):
+        r, state, findings, d = self.run_audit({"database": "prose_then_json"})
+        self.assertEqual(state["specialists"]["database"]["status"], "finished", r.stderr[-2000:])
 
     def test_reviewer_over_its_own_limit_leaves_findings_for_a_human_not_a_stopped_audit(self):
         r, state, findings, d = self.run_audit({"database": "work", "reviewer": "over_own_limit"})

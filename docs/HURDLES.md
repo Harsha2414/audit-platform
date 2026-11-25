@@ -6,6 +6,11 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-24 · A second problem hidden in a note, and a missing summary
+- **Problem:** payments eval run 2: AI3 written as "also, the user picks the model" inside a note on another finding; and the Payments + AI agent ended without its JSON summary, making the audit incomplete.
+- **Fix:** rule "a different problem always gets its own finding"; one reminder when the summary is missing (then it's recorded as `no_summary` with the agent's last reply kept, masked). Tests: a reminder recovers the summary; without it, exactly one reminder then incomplete.
+- **Lesson:** the same eval moved 5/6 → 5/6 with different misses. Run evals twice before trusting a change.
+
 ## 2026-11-24 · Agents found the problem, the report didn't say it
 - **Problem:** the payments eval scored AI1 as missed: a rate limit keyed by the client header `x-user-id`.
 - **Cause:** both agents found it, but the rules said "don't repeat scanner findings; confirm with a note", so they put it in a note on the scanner's vaguer finding ("no visible auth check"). Notes never appeared in the report.
@@ -198,7 +203,7 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ## Known, not fixed yet
 - **Anthropic key rule** (`sk-ant-`) has the shape the OpenAI rule had before its fix (could match inside words). No false positive seen yet; fix it the same way when one shows up.
-- **Agent results vary between runs** on the same repo (Den: a Low found once, not the next time; one issue High then Medium). Mitigation today: human approval of every report. Planned: run evals twice and track variance (design Scaling E).
+- **Agent results vary between runs** on the same repo and on the same eval (Den: a Low found once, not the next time; payments eval: AI1 missed in run 1, AI3 in run 2). Mitigation today: human approval of every report. Planned: run each eval twice and track variance (design Scaling E).
 - **Specialists run one after another**, not in parallel (fine at today's size; parallel with the queue/workers).
 - **The macOS Python is 3.9 (end of life).** All code stays 3.9-compatible and CI checks it; moving the Mac to a newer Python (e.g. via Homebrew) would remove this constraint.
 - **CI warns that Node 20 actions are deprecated** (checkout, setup-uv); harmless now, bump the action versions when new ones are out.

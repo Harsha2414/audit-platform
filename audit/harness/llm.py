@@ -84,7 +84,8 @@ def _cache_last(messages):
         last["content"][-1]["cache_control"] = {"type": "ephemeral"}
 
 
-def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, max_tokens=8000, timeout=600):
+def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, max_tokens=8000, timeout=600,
+              finish_check=None):
     """Tool-use loop for one agent. Every tool request goes through toolbox.call (the walls live there).
 
     Exits (harness): stops at max_turns, at the budget cap (BudgetExceeded), or after an API failure
@@ -102,15 +103,16 @@ def run_agent(agent, model, system, user, toolbox, budget, state, max_turns=25, 
     progress = {"turns": 0, "tool_calls": 0}
     try:
         return _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, max_turns, max_tokens,
-                           timeout, key, progress, ToolError)
+                           timeout, key, progress, ToolError, finish_check)
     except (BudgetExceeded, LLMError) as e:
         e.turns, e.tool_calls = progress["turns"], progress["tool_calls"]  # so a cut-off agent's work is still counted
         raise
 
 
 def _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, max_turns, max_tokens, timeout, key,
-                progress, ToolError):
+                progress, ToolError, finish_check=None):
     calls = 0
+    nudged = False
     for turn in range(1, max_turns + 1):
         progress["turns"] = turn
         budget.check_before_call()
@@ -143,6 +145,13 @@ def _agent_loop(agent, model, system, messages, tools, toolbox, budget, state, m
         uses = [c for c in content if c.get("type") == "tool_use"]
         if not uses:
             text = "".join(c.get("text", "") for c in content if c.get("type") == "text")
+            if finish_check and not finish_check(text) and not nudged and turn < max_turns:
+                # One reminder, then accept whatever comes (the caller records a missing summary).
+                nudged = True
+                state.trace("finish_nudge", agent=agent, turn=turn)
+                messages.append({"role": "user", "content": "Your last reply did not contain the required JSON "
+                                 "summary. Reply now with only that JSON object, nothing else."})
+                continue
             return {"text": text, "turns": turn, "tool_calls": calls, "stopped": ""}
         results = []
         for u in uses:

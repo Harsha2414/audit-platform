@@ -171,7 +171,8 @@ class FakeAPI(BaseHTTPRequestHandler):
         done = any(c.get("type") == "tool_result" for m in body["messages"] if isinstance(m["content"], list)
                    for c in m["content"])
         if done or plan == "none":
-            return self.reply([{"type": "text", "text": json.dumps({"summary": "done", "files_changed": []})}], usage)
+            return self.reply([{"type": "text", "text": json.dumps({"summary": "Added an owner filter.", "files_changed": [INVOICE],
+                                                                     "owner_must_also": ["Redeploy the app"]})}], usage)
         edits = {
             "good": {"file": INVOICE, "old_text": '.eq("id", params.id).single()',
                      "new_text": '.eq("id", params.id).eq("owner_id", user.id).single()'},
@@ -255,7 +256,10 @@ class FixLoop(unittest.TestCase):
         patch = _read(self.fixdir(), "fix.patch")
         self.assertIn('+  const { data } = await supabaseAdmin.from("invoices").select("*").eq("id", params.id)'
                       '.eq("owner_id", user.id).single();', patch)
-        self.assertIn("Approved by: Harsha", _read(self.fixdir(), "fix.md"))
+        md = _read(self.fixdir(), "fix.md")
+        self.assertIn("Approved by: Harsha", md)
+        self.assertIn("**The owner must also:**\n\n- Redeploy the app", md)  # readable, not raw JSON
+        self.assertNotIn('{"summary"', md)
         self.assert_client_untouched()
         tests = [c for c in runner.calls if c[-2:] == ["npm", "test"]]
         self.assertEqual(len(tests), 2)  # baseline + after the fix, both in the sandbox
