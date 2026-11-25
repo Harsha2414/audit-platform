@@ -19,6 +19,10 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 - **Fix:** run as the (non-root) user who owns the work copy; if the audit runs as root, use 10001 and give the work copy to it. Never root inside the container (test fails if it is). Git gets `safe.directory` for that one work copy.
 - **Lesson:** CI on Linux caught what the Mac hid. Test on both kinds of host.
 
+## 2026-11-24 · Semgrep crashed on a fresh Python 3.9 install
+- **Cause:** Semgrep imports `pkg_resources`, which only exists if `setuptools` is installed; new virtual environments don't include it. The audit reported "semgrep failed" and the regression test went red, as designed.
+- **Fix:** CI installs `setuptools<81` with Semgrep. If `--check` is OK but an audit says "semgrep failed … pkg_resources", run `pip3 install "setuptools<81"`.
+
 ## 2026-11-24 · `--build-sandbox` looked frozen
 - **Cause:** Docker's output was captured and printed only at the end (3–5 minutes on the first build). **Fix:** progress is shown live.
 
