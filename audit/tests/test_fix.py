@@ -120,9 +120,11 @@ class Walls(unittest.TestCase):
         for argv, net in ((run, "none"), (install, "bridge")):
             s = " ".join(argv)
             self.assertIn(f"--network {net}", s)
-            for flag in ("--cap-drop ALL", "--security-opt no-new-privileges", "--read-only", "--user 10001:10001",
+            for flag in ("--cap-drop ALL", "--security-opt no-new-privileges", "--read-only",
                          "--pids-limit", "--memory", "--cpus"):
                 self.assertIn(flag, s)
+            user = argv[argv.index("--user") + 1]
+            self.assertNotIn(user.split(":")[0], ("0", "root"))  # never root inside the container
             mounts = [argv[i + 1] for i, x in enumerate(argv) if x == "-v"]
             self.assertEqual(mounts, [f"{os.path.realpath(self.work)}:/work:rw"])  # only the work copy
             self.assertNotIn("--privileged", s)
@@ -339,7 +341,7 @@ class DockerIntegration(unittest.TestCase):
             code, out = sb._docker(["sh", "-c", "id -u; (wget -q -T 5 -O- http://example.com && echo NET-OPEN) || "
                                     "echo net-blocked; (touch /etc/x && echo ROOT-WRITABLE) || echo ro; "
                                     "touch /work/ok && echo work-writable"])
-            self.assertIn("10001", out)
+            self.assertNotEqual(out.splitlines()[0].strip(), "0")  # not root
             self.assertIn("net-blocked", out)
             self.assertNotIn("NET-OPEN", out)
             self.assertIn("ro", out)

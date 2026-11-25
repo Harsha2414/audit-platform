@@ -58,13 +58,28 @@ class Sandbox:
         except subprocess.TimeoutExpired:
             return 124
 
+    def _user(self):
+        """Run as the (non-root) user who owns the work copy, so it can be written on Linux hosts too.
+        Docker Desktop on Mac maps permissions loosely; a Linux host doesn't. Never root: if the audit itself
+        runs as root, use 10001 and give the work copy to that user."""
+        uid = os.getuid() if hasattr(os, "getuid") else 10001
+        if uid != 0:
+            return f"{uid}:{os.getgid()}"
+        for root, dirs, files in os.walk(self.workdir):
+            for n in [root] + [os.path.join(root, x) for x in dirs + files]:
+                try:
+                    os.lchown(n, 10001, 10001)
+                except OSError:
+                    pass
+        return "10001:10001"
+
     def _docker(self, argv, network=False, timeout=300):
         cmd = ["docker", "run", "--rm",
                "--network", "bridge" if network else "none",
                "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                "--read-only", "--tmpfs", "/tmp:rw,exec,size=1g",
                "--pids-limit", "512", "--memory", "3g", "--cpus", "2",
-               "--user", "10001:10001",
+               "--user", self._user(),
                "-v", f"{self.workdir}:/work:rw", "-w", "/work",
                "-e", "HOME=/tmp", "-e", "CI=1", "-e", "PYTHONPATH=/work/.pydeps",
                self.image] + list(argv)

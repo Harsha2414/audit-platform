@@ -13,6 +13,12 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 - **Side issue:** compiling with 3.9 left `__pycache__` files inside the test fixtures, which tests then tried to read as text. Compile with `PYTHONPYCACHEPREFIX` set so caches never land in the repo.
 - **Lesson:** test on the exact runtime the operator uses, not a simulation of it.
 
+## 2026-11-24 · The sandbox couldn't write the work copy on Linux
+- **Problem:** CI (Linux) failed the real-Docker test: `touch: /work/ok: Permission denied`. It passed on the Mac because Docker Desktop maps file permissions loosely; on a Linux host every fix would have failed, which matters when audits move to cloud workers.
+- **Cause:** the container always ran as user 10001, while the work copy belongs to whoever runs the audit.
+- **Fix:** run as the (non-root) user who owns the work copy; if the audit runs as root, use 10001 and give the work copy to it. Never root inside the container (test fails if it is). Git gets `safe.directory` for that one work copy.
+- **Lesson:** CI on Linux caught what the Mac hid. Test on both kinds of host.
+
 ## 2026-11-24 · `--build-sandbox` looked frozen
 - **Cause:** Docker's output was captured and printed only at the end (3–5 minutes on the first build). **Fix:** progress is shown live.
 

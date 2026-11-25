@@ -140,7 +140,8 @@ class FixBox(ToolBox):
 
 # ------------------------------------------------------------------ helpers
 def _git(work, *args):
-    r = subprocess.run(["git", "-C", work, "-c", "core.hooksPath=/dev/null", "-c", "user.email=fix@clearward.dev",
+    # safe.directory: the work copy may be owned by the sandbox user (when audits run as root); it's ours
+    r = subprocess.run(["git", "-C", work, "-c", f"safe.directory={os.path.realpath(work)}", "-c", "core.hooksPath=/dev/null", "-c", "user.email=fix@clearward.dev",
                         "-c", "user.name=Clearward Fix", "-c", "commit.gpgsign=false"] + list(args),
                        capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
