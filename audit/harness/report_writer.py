@@ -26,7 +26,8 @@ def _block(f, excerpt):
     data = {k: f.get(k) for k in FIELDS if f.get(k) not in (None, "")}
     out = "<finding>\n" + json.dumps(data) + "\n"
     if excerpt:
-        out += f'<untrusted_code file="{f.get("file", "")}">\n{excerpt.replace("</untrusted_code", "<\\/untrusted_code")}\n</untrusted_code>\n'
+        safe = excerpt.replace("</untrusted_code", "<\\/untrusted_code")  # Python 3.9: no backslash inside f-string braces
+        out += f'<untrusted_code file="{f.get("file", "")}">\n{safe}\n</untrusted_code>\n'
     return out + "</finding>"
 
 

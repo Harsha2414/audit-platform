@@ -97,6 +97,10 @@ done_when:
     r = subprocess.run([sys.executable, os.path.join(HERE, "audit.py"), repo, "--offline", "--scope", scope,
                         "--audit-id", "eval", "--audits-dir", work], text=True)
     st_dir = os.path.join(work, "eval")
+    if not os.path.isfile(os.path.join(st_dir, "state.json")):
+        print(f"\nThe harness crashed before saving any state (exit {r.returncode}); see the error above.")
+        return {"fixture": key["fixture"], "found": 0, "total": len(key["must_find"]), "false_alarms": 0,
+                "spend_usd": 0, "status": f"harness crashed (exit {r.returncode})"}
     with open(os.path.join(st_dir, "state.json"), encoding="utf-8") as fh:
         state = json.load(fh)
     with open(os.path.join(st_dir, "findings.jsonl"), encoding="utf-8") as fh:

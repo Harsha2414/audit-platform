@@ -49,8 +49,14 @@ class Sandbox:
         return code == 0, out.strip()[:200]
 
     @staticmethod
-    def build_image(runner=_run, image=IMAGE):
-        return runner(["docker", "build", "-t", image, os.path.join(HERE, "sandbox")], 1800)
+    def build_image(image=IMAGE):
+        """Shows Docker's progress as it happens (the first build downloads the base image)."""
+        try:
+            return subprocess.run(["docker", "build", "-t", image, os.path.join(HERE, "sandbox")], timeout=1800).returncode
+        except FileNotFoundError:
+            return 127
+        except subprocess.TimeoutExpired:
+            return 124
 
     def _docker(self, argv, network=False, timeout=300):
         cmd = ["docker", "run", "--rm",

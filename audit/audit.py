@@ -933,8 +933,8 @@ def main():
         sys.exit(check_engines())
     if a.build_sandbox:
         from harness.sandbox import Sandbox
-        code, out = Sandbox.build_image()
-        print(out[-3000:])
+        code = Sandbox.build_image()
+        print("Sandbox image ready." if code == 0 else f"Sandbox build failed (exit {code}).")
         sys.exit(0 if code == 0 else 1)
     if a.fix:
         if not a.scope:

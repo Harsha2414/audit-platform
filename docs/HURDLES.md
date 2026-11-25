@@ -6,6 +6,16 @@ Format: **Problem** · **Cause** · **Fix** · **Lesson**
 
 ---
 
+## 2026-11-24 · Code that only failed on the operator's Mac (Python 3.9)
+- **Problem:** the combined real run crashed at once on the Mac: `SyntaxError: f-string expression part cannot include a backslash` in `report_writer.py`.
+- **Cause:** Python 3.12 allows backslashes inside f-string `{…}`; 3.9 (macOS default) doesn't. My "3.9 check" parsed the files with 3.12's parser (`ast.parse(feature_version=(3,9))`), which doesn't catch this.
+- **Fix:** moved the expression out of the f-string. Installed a real Python 3.9 in the workspace and ran every suite on it (all pass). Added GitHub Actions (`.github/workflows/tests.yml`) that compiles and tests everything on 3.9 and 3.12 on every push. `run_evals.py` now reports a crashed harness instead of crashing itself.
+- **Side issue:** compiling with 3.9 left `__pycache__` files inside the test fixtures, which tests then tried to read as text. Compile with `PYTHONPYCACHEPREFIX` set so caches never land in the repo.
+- **Lesson:** test on the exact runtime the operator uses, not a simulation of it.
+
+## 2026-11-24 · `--build-sandbox` looked frozen
+- **Cause:** Docker's output was captured and printed only at the end (3–5 minutes on the first build). **Fix:** progress is shown live.
+
 ## 2026-11-23 · A failed fix attempt poisoned the next one
 - **Problem:** in tests, attempt 1 broke the build; attempt 2 couldn't find the code it wanted to change because attempt 1's broken edit was still there.
 - **Fix:** every attempt starts from the original code (`git reset --hard` + `git clean` in the work copy, installed dependencies kept); the agent is told its previous change was undone and why.
